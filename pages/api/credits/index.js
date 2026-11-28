@@ -214,57 +214,106 @@ export default async function handler(req, res) {
 
     if (action === "record-payment") {
       const { transactionId, amount, tenderType, reference, notes, paidAt } = req.body || {};
+      const requestId = String(req.body?.requestId || "").trim().slice(0, 100);
       const safeAmount = toMoney(amount);
       if (!transactionId || !mongoose.Types.ObjectId.isValid(String(transactionId)) || safeAmount <= 0) {
         return res.status(400).json({ success: false, message: "Valid transaction and payment amount are required" });
       }
 
-      const transaction = await Transaction.findById(transactionId);
+      const transaction = await Transaction.findById(transactionId).lean();
       if (!transaction) {
         return res.status(404).json({ success: false, message: "Credit transaction not found" });
       }
 
       const existingPayments = Array.isArray(transaction.creditPayments) ? transaction.creditPayments : [];
-      const sequence = existingPayments.length + 1;
+      if (requestId && existingPayments.some((payment) => payment.requestId === requestId)) {
+        return res.status(200).json({ success: true, duplicate: true, transaction });
+      }
+      if (transaction.status !== "credit" && !transaction.creditStatus) {
+        return res.status(400).json({ success: false, message: "This sale isn't a credit sale." });
+      }
+      if (transaction.creditStatus === "written_off") {
+        return res.status(400).json({ success: false, message: "This debt was written off. It can't take payments." });
+      }
+
+      const outstanding = getCreditBalance(transaction);
+      if (outstanding <= 0) {
+        return res.status(400).json({ success: false, message: "This debt is already fully paid." });
+      }
+      if (safeAmount > outstanding) {
+        return res.status(400).json({
+          success: false,
+          message: `Payment is more than the balance. The customer owes ₦${outstanding.toLocaleString("en-NG")}.`,
+        });
+      }
+
       const paymentDate = paidAt ? new Date(paidAt) : new Date();
-      transaction.creditPayments.push({
+      const safePaidAt = Number.isNaN(paymentDate.getTime()) ? new Date() : paymentDate;
+      const recorderId = req.user?.id || req.user?._id;
+      const payment = {
         amount: safeAmount,
         tenderType: tenderType || "CASH",
         tenderName: tenderType || "CASH",
         reference: reference || "",
         notes: notes || "",
-        paidAt: Number.isNaN(paymentDate.getTime()) ? new Date() : paymentDate,
-        recordedBy: req.user?._id || null,
+        paidAt: safePaidAt,
+        recordedBy: recorderId && mongoose.Types.ObjectId.isValid(String(recorderId)) ? recorderId : null,
         recordedByName: req.user?.name || "Admin",
-        sequence,
-      });
+        sequence: existingPayments.length + 1,
+        ...(requestId ? { requestId } : {}),
+      };
 
-      const paidAmount = getPaymentTotal(transaction);
-      const balance = getCreditBalance(transaction);
-      transaction.creditPaidAmount = paidAmount;
-      transaction.creditBalance = balance;
-      transaction.creditStatus = getCreditStatus(balance, paidAmount, transaction.creditStatus);
-      if (transaction.creditStatus === "paid") {
-        transaction.creditPaidAt = Number.isNaN(paymentDate.getTime()) ? new Date() : paymentDate;
+      const afterPayment = { ...transaction, creditPayments: [...existingPayments, payment] };
+      const paidAmount = getPaymentTotal(afterPayment);
+      const balance = getCreditBalance(afterPayment);
+      const creditStatus = getCreditStatus(balance, paidAmount, transaction.creditStatus);
+
+      // Only save if no other payment landed since this one was checked. This
+      // stops a double click (or two people at once) from paying the debt twice.
+      const updated = await Transaction.findOneAndUpdate(
+        {
+          _id: transaction._id,
+          creditPayments: { $size: existingPayments.length },
+          creditStatus: { $ne: "written_off" },
+        },
+        {
+          $push: { creditPayments: payment },
+          $set: {
+            creditPaidAmount: paidAmount,
+            creditBalance: balance,
+            creditStatus,
+            ...(creditStatus === "paid" ? { creditPaidAt: safePaidAt } : {}),
+          },
+        },
+        { new: true }
+      );
+
+      if (!updated) {
+        const latest = await Transaction.findById(transaction._id).lean();
+        if (requestId && (latest?.creditPayments || []).some((entry) => entry.requestId === requestId)) {
+          return res.status(200).json({ success: true, duplicate: true, transaction: latest });
+        }
+        return res.status(409).json({
+          success: false,
+          message: "Another payment was just recorded for this debt. Check the balance and try again.",
+        });
       }
 
-      await transaction.save();
-
-      if (transaction.creditCustomerId) {
-        const customerBalance = await recalculateCustomerBalance(transaction.creditCustomerId);
-        await Customer.findByIdAndUpdate(transaction.creditCustomerId, {
+      if (updated.creditCustomerId) {
+        const customerBalance = await recalculateCustomerBalance(updated.creditCustomerId);
+        await Customer.findByIdAndUpdate(updated.creditCustomerId, {
           lastCreditPaymentAt: new Date(),
           creditBalance: customerBalance,
         });
       }
 
       try {
-        await postCreditRecoveryEntry(transaction);
+        await postCreditRecoveryEntry(updated);
       } catch (accountingError) {
-        console.error("Accounting auto-post failed for credit recovery:", transaction._id, accountingError.message);
+        console.error("Accounting auto-post failed for credit recovery:", updated._id, accountingError.message);
       }
 
-      return res.status(200).json({ success: true, transaction });
+      return res.status(200).json({ success: true, transaction: updated });
     }
 
     if (action === "write-off") {

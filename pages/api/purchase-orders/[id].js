@@ -123,10 +123,22 @@ export default async function handler(req, res) {
         if (sourceProducts.length > 0) {
           const productDocs = await Product.find({
             _id: { $in: sourceProducts.map((product) => product.productId) },
-          }).select("_id isChildProduct parentProduct packType").lean();
+          }).select("_id name isChildProduct parentProduct packType").lean();
+          const parentIds = productDocs
+            .filter((doc) => doc.isChildProduct && doc.parentProduct && doc.packType !== "pack")
+            .map((doc) => doc.parentProduct);
+          const parents = parentIds.length
+            ? await Product.find({ _id: { $in: parentIds } }).select("_id qtyPerPack").lean()
+            : [];
+          const unitsPerPackByParent = new Map(parents.map((parent) => [String(parent._id), Math.max(1, Number(parent.qtyPerPack) || 1)]));
           for (const doc of productDocs) {
-            if (doc.isChildProduct && doc.parentProduct) {
-              parentResolutions.set(String(doc._id), String(doc.parentProduct));
+            // Single units take their stock from the pack: receive them as packs.
+            if (doc.isChildProduct && doc.parentProduct && doc.packType !== "pack") {
+              parentResolutions.set(String(doc._id), {
+                parentId: String(doc.parentProduct),
+                unitsPerPack: unitsPerPackByParent.get(String(doc.parentProduct)) || 1,
+                name: doc.name,
+              });
             }
           }
         }
@@ -134,17 +146,25 @@ export default async function handler(req, res) {
         // Build movement products, merging children into their parent entries
         const movementProductMap = new Map();
         for (const product of sourceProducts) {
-          const resolvedId = parentResolutions.get(String(product.productId)) || String(product.productId);
+          const resolution = parentResolutions.get(String(product.productId));
+          const resolvedId = resolution?.parentId || String(product.productId);
+          const quantity = resolution ? product.quantity / resolution.unitsPerPack : product.quantity;
+          // Cost per pack when units were ordered at a unit cost.
+          const costPrice = resolution ? (Number(product.costPrice) || 0) * resolution.unitsPerPack : product.costPrice;
+          const unitNote = resolution
+            ? `${product.quantity} x ${resolution.name} (= ${Math.round(quantity * 1000) / 1000} pack(s) of ${resolution.unitsPerPack})`
+            : "";
           const existing = movementProductMap.get(resolvedId);
           if (existing) {
-            existing.quantity += product.quantity;
+            existing.quantity += quantity;
+            if (unitNote) existing.notes = [existing.notes, unitNote].filter(Boolean).join("; ");
           } else {
             movementProductMap.set(resolvedId, {
               productId: resolvedId,
-              quantity: product.quantity,
+              quantity,
               expiryDate: product.expiryDate,
-              costPrice: product.costPrice,
-              notes: product.notes || `From PO: ${order.orderRef}`,
+              costPrice,
+              notes: [product.notes || `From PO: ${order.orderRef}`, unitNote].filter(Boolean).join("; "),
             });
           }
         }
@@ -170,8 +190,21 @@ export default async function handler(req, res) {
         const session = await mongoose.startSession();
         let stockMovement = null;
 
+        let alreadyReceived = false;
         try {
           await session.withTransaction(async () => {
+            // 0. Claim the order inside the transaction, so a double-click (or two
+            //    people receiving at once) adds the stock only once.
+            const claimed = await PurchaseOrder.findOneAndUpdate(
+              { _id: order._id, receivedStatus: { $ne: "Received" } },
+              { $set: { receivedStatus: "Received", receivedAt: new Date() } },
+              { session, new: true }
+            );
+            if (!claimed) {
+              alreadyReceived = true;
+              throw new Error("PURCHASE_ORDER_ALREADY_RECEIVED");
+            }
+
             // 1. Create the stock movement
             const [created] = await StockMovement.create(
               [
@@ -226,6 +259,11 @@ export default async function handler(req, res) {
             });
             await order.save({ session });
           });
+        } catch (transactionError) {
+          if (alreadyReceived) {
+            return res.status(400).json({ error: "Order already received" });
+          }
+          throw transactionError;
         } finally {
           await session.endSession();
         }

@@ -286,6 +286,27 @@ async function handlePOST(req, res) {
   }
 }
 
+const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+// Lagos is UTC+1 all year (no daylight saving), matching lib/dateFilter.js.
+function toLagosDayBoundary(value, endOfDay = false) {
+  if (typeof value !== "string" || !value) return null;
+  const date = DATE_KEY_PATTERN.test(value)
+    ? new Date(`${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}+01:00`)
+    : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function buildCreatedAtFilter(from, to) {
+  const start = toLagosDayBoundary(from);
+  const end = toLagosDayBoundary(to, true);
+  if (!start && !end) return null;
+  return {
+    ...(start ? { $gte: start } : {}),
+    ...(end ? { $lte: end } : {}),
+  };
+}
+
 async function handleGET(req, res) {
   try {
     await connectDB();
@@ -301,16 +322,21 @@ async function handleGET(req, res) {
     let transactions = [];
     let totalRecords = 0;
 
+    // Optional date window (?from=YYYY-MM-DD&to=YYYY-MM-DD, Lagos days) so report
+    // pages load only the period they show instead of every sale ever made.
+    const dateFilter = buildCreatedAtFilter(req.query.from, req.query.to);
+    const query = dateFilter ? { createdAt: dateFilter } : {};
+
     if (hasPaginationParams) {
-      totalRecords = await Transaction.countDocuments({});
-      transactions = await Transaction.find()
+      totalRecords = await Transaction.countDocuments(query);
+      transactions = await Transaction.find(query)
         .populate("staff", "name")
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(requestedLimit)
         .lean();
     } else {
-      transactions = await Transaction.find()
+      transactions = await Transaction.find(query)
         .populate("staff", "name")
         .sort({ createdAt: -1 })
         .lean();

@@ -3,7 +3,7 @@ import Layout from "@/components/Layout";
 import React, { useEffect, useState, useCallback } from "react";
 import { saveAs } from "file-saver";
 import { formatCurrency, formatNumber } from "@/lib/format";
-import { getDateKey, parseDateKey, REPORT_TIME_ZONE } from "@/lib/dateFilter";
+import { getDateKey, parseDateKey, REPORT_TIME_ZONE, getTransactionFetchWindow, toTransactionRangeQuery } from "@/lib/dateFilter";
 
 export default function SalesReport() {
   const [transactions, setTransactions] = useState([]);
@@ -17,7 +17,7 @@ export default function SalesReport() {
 
   const fetchTransactions = useCallback(async () => {
   try {
-    const res = await fetch("/api/transactions/transactions");
+    const res = await fetch(`/api/transactions/transactions${toTransactionRangeQuery(getTransactionFetchWindow("last90"))}`);
     if (!res.ok) throw new Error("Failed to fetch transactions");
     const data = await res.json();
     let filtered = data.transactions || [];

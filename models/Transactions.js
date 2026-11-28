@@ -38,6 +38,9 @@ const creditPaymentSchema = new mongoose.Schema(
     recordedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Staff", default: null },
     recordedByName: { type: String, default: "" },
     sequence: { type: Number, default: 1 },
+    // Set by the browser for each "Record payment" submit, so a double click or a
+    // retry after a dropped connection records the payment only once.
+    requestId: { type: String, default: undefined },
   },
   { _id: false }
 );
@@ -153,6 +156,8 @@ const TransactionSchema = new mongoose.Schema({
 
 TransactionSchema.index({ externalId: 1 }, { unique: true, sparse: true });
 TransactionSchema.index({ dedupeKey: 1 }, { unique: true, sparse: true });
+// Reports load sales by date range
+TransactionSchema.index({ createdAt: -1 });
 TransactionSchema.index({ salesChannel: 1, createdAt: -1 });
 TransactionSchema.index({ sourceOrderId: 1 }, { sparse: true });
 TransactionSchema.index({ status: 1, creditStatus: 1, createdAt: -1 });

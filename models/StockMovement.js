@@ -68,10 +68,15 @@ const StockMovementSchema = new Schema(
           type: Schema.Types.ObjectId, 
           ref: "Product" 
         },
+        // In packs for pack products; single units restocked from a pack are stored
+        // as a fraction of a pack (6 bottles of a 12-pack = 0.5).
         quantity: {
           type: Number,
           required: true,
-          min: 1
+          validate: {
+            validator: (value) => Number.isFinite(value) && value > 0,
+            message: "Quantity must be more than zero",
+          },
         },
         expiryDate: {
           type: Date,
@@ -83,6 +88,10 @@ const StockMovementSchema = new Schema(
     ],
 
     notes: String,
+
+    // Id sent by the page that submitted this movement, so a double submit
+    // (double-click, retry) creates it only once.
+    clientRequestId: { type: String, default: undefined },
     
     approvedBy: { 
       type: Schema.Types.ObjectId, 
@@ -96,6 +105,7 @@ const StockMovementSchema = new Schema(
 
 // Indexes for common queries and performance
 StockMovementSchema.index({ createdAt: -1 }); // For sorting by newest
+StockMovementSchema.index({ clientRequestId: 1 }, { unique: true, sparse: true });
 StockMovementSchema.index({ dateSent: -1, status: 1 });
 StockMovementSchema.index({ fromLocationId: 1, toLocationId: 1 });
 StockMovementSchema.index({ reason: 1 });

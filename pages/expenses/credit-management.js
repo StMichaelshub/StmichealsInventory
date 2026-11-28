@@ -1,7 +1,7 @@
 import Layout from "@/components/Layout";
 import Loader from "@/components/Loader";
 import { formatCurrency } from "@/lib/format";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CreditCard, Download, Package, Plus, RefreshCw, RotateCcw, Search, WalletCards, X } from "lucide-react";
 
 function todayKey() {
@@ -122,9 +122,25 @@ export default function CreditManagement() {
     if (ok) setDebtForm({ customerId: "", amount: "", dueDate: "", reference: "", notes: "" });
   };
 
+  // One id per payment the user means to record. A double click or a retry
+  // sends the same id, so the server records the payment once.
+  const paymentRequestIdRef = useRef(null);
+  useEffect(() => {
+    paymentRequestIdRef.current = null;
+  }, [paymentForm]);
+
   const recordPayment = async (event) => {
     event.preventDefault();
-    const ok = await postAction({ action: "record-payment", ...paymentForm }, "Credit payment recorded.");
+    if (saving) return;
+    if (!paymentRequestIdRef.current) {
+      paymentRequestIdRef.current = typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `pay-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    }
+    const ok = await postAction(
+      { action: "record-payment", ...paymentForm, requestId: paymentRequestIdRef.current },
+      "Credit payment recorded."
+    );
     if (ok) setPaymentForm({ transactionId: "", amount: "", tenderType: tenders[0]?.name || "", reference: "", notes: "", paidAt: todayKey() });
   };
 
@@ -299,7 +315,7 @@ export default function CreditManagement() {
                   Original: {formatCurrency(selectedCredit.creditOriginalTotal || 0)} · Recovered: {formatCurrency(selectedCredit.creditPaidAmount || 0)} · Balance: {formatCurrency(selectedCredit.creditBalance || 0)}
                 </div>
               )}
-              <input required type="number" min="1" placeholder="Payment amount" value={paymentForm.amount} onChange={(event) => setPaymentForm((prev) => ({ ...prev, amount: event.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg" />
+              <input required type="number" min="1" step="0.01" max={selectedCredit ? Number(selectedCredit.creditBalance || 0) || undefined : undefined} placeholder="Payment amount" value={paymentForm.amount} onChange={(event) => setPaymentForm((prev) => ({ ...prev, amount: event.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg" />
               <select required value={paymentForm.tenderType} onChange={(event) => setPaymentForm((prev) => ({ ...prev, tenderType: event.target.value }))} className="w-full px-3 py-2 border border-gray-300 rounded-lg">
                 <option value="">Select payment type</option>
                 {tenders.map((tender) => (

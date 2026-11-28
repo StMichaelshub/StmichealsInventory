@@ -1,7 +1,7 @@
 import { mongooseConnect, withRetry } from "@/lib/mongodb";
 import Product from "@/models/Product";
 import { Category } from "@/models/Category";
-import { authMiddleware, isStaff } from "@/lib/auth-middleware";
+import { authMiddleware, isAdmin, isStaff } from "@/lib/auth-middleware";
 import { syncVendorAssignmentsForProduct } from "@/lib/vendorProductSync";
 import { deleteProductImages } from "@/lib/s3";
 import {
@@ -510,6 +510,26 @@ export default async function handler(req, res) {
 
       const updateData = sanitizeProductPayload(req.body);
 
+      // Stock is never overwritten by an edit form: the form's figure may be minutes
+      // old and would undo sales made since. An admin's change arrives as
+      // { stockAdjustment: { from, to } } and is applied as +/- (to - from).
+      delete updateData.quantity;
+      delete updateData.reservedQuantity;
+      delete updateData.stockAdjustment;
+      let stockDelta = 0;
+      const adjustment = req.body?.stockAdjustment;
+      if (adjustment && typeof adjustment === "object") {
+        if (!isAdmin(req)) {
+          return res.status(403).json({ success: false, message: "Only an admin can change stock from the product form." });
+        }
+        const from = Number(adjustment.from);
+        const to = Number(adjustment.to);
+        if (!Number.isFinite(from) || !Number.isFinite(to) || to < 0) {
+          return res.status(400).json({ success: false, message: "Invalid stock adjustment." });
+        }
+        stockDelta = to - from;
+      }
+
       updateData.productType = await resolveProductTypeFromCategory(
         Object.prototype.hasOwnProperty.call(updateData, "category")
           ? updateData.category
@@ -555,7 +575,12 @@ export default async function handler(req, res) {
 
       const updated = await Product.findByIdAndUpdate(
         _id,
-        updateData,
+        {
+          $set: updateData,
+          ...(stockDelta && !Object.prototype.hasOwnProperty.call(updateData, "quantity")
+            ? { $inc: { quantity: stockDelta } }
+            : {}),
+        },
         { new: true }
       );
 

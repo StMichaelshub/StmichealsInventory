@@ -59,7 +59,7 @@ export default async function handler(req, res) {
           "dashboard",
           "setup", "setup.company", "setup.hero-promo", "setup.receipts", "setup.pos-tenders", "setup.location-items", "setup.assets", "setup.users", "setup.color-theme",
           "manage", "manage.products", "manage.archived", "manage.categories", "manage.promotions", "manage.promotions-management", "manage.customer-promotions", "manage.orders", "manage.hotel-reservations", "manage.customers", "manage.campaigns", "manage.staff", "manage.staff-roles", "manage.vendors", "manage.purchase-orders",
-          "stock", "stock.management", "stock.movement", "stock.stock-take", "stock.stock-take-report", "stock.expiration-report", "stock.stock-history-levels",
+          "stock", "stock.management", "stock.movement", "stock.stock-take", "stock.stock-take-report", "stock.expiration-report", "stock.stock-history-levels", "bakery",
           "reporting", "reporting.sales-report", "reporting.eod", "reporting.time-intervals", "reporting.time-comparisons", "reporting.products", "reporting.employees", "reporting.locations", "reporting.categories", "reporting.transactions", "reporting.stock-history-levels",
           "expenses", "expenses.entry", "expenses.analysis", "expenses.tax-analysis", "expenses.tax-personal", "expenses.credit-management",
           "accounting", "accounting.chart-of-accounts", "accounting.journal-entries", "accounting.general-ledger", "accounting.reports",
@@ -68,7 +68,7 @@ export default async function handler(req, res) {
       } else if (safeRole === "inventory") {
         safePermissions = [
           "manage", "manage.products", "manage.archived", "manage.categories", "manage.vendors", "manage.purchase-orders",
-          "stock", "stock.management", "stock.movement", "stock.stock-take", "stock.stock-take-report", "stock.expiration-report", "stock.stock-history-levels",
+          "stock", "stock.management", "stock.movement", "stock.stock-take", "stock.stock-take-report", "stock.expiration-report", "stock.stock-history-levels", "bakery",
         ];
       } else if (safeRole === "account") {
         safePermissions = [

@@ -42,6 +42,9 @@ export default function Setup() {
 
   const [loading, setLoading] = useState(false);
   const [checkingLocationId, setCheckingLocationId] = useState(null);
+  const [editingLocationId, setEditingLocationId] = useState(null);
+  const [editLocationForm, setEditLocationForm] = useState(null);
+  const [savingLocation, setSavingLocation] = useState(false);
   const [message, setMessage] = useState("");
 
   /* =====================
@@ -235,6 +238,83 @@ export default function Setup() {
   }, [isAdmin, locations, showAlert, showConfirm]);
 
   /* =====================
+     EDIT A SAVED LOCATION
+     Saved straight away. The location id never changes; renaming also
+     updates products, staff, sales and reports that use the old name.
+  ===================== */
+  const startEditLocation = useCallback((location) => {
+    setEditingLocationId(String(location._id));
+    setEditLocationForm({
+      name: location.name || "",
+      address: location.address || "",
+      phone: location.phone || "",
+      email: location.email || "",
+      code: location.code || "",
+      publicSite: location.publicSite || "",
+      isActive: location.isActive !== false,
+    });
+  }, []);
+
+  const cancelEditLocation = useCallback(() => {
+    setEditingLocationId(null);
+    setEditLocationForm(null);
+  }, []);
+
+  const saveEditedLocation = useCallback(async () => {
+    if (!editingLocationId || !editLocationForm) return;
+    if (!editLocationForm.name.trim()) {
+      setMessage("⚠️ Location name is required");
+      return;
+    }
+
+    const original = locations.find((loc) => String(loc._id) === editingLocationId);
+    const isRename = original && original.name.trim() !== editLocationForm.name.trim();
+    if (isRename) {
+      const confirmed = await showConfirm({
+        title: `Rename "${original.name}"?`,
+        message: `It becomes "${editLocationForm.name.trim()}". The location ID stays the same, and products, staff, sales and reports that use the old name are updated too. Tills that are signed in should sign out and back in afterwards.`,
+        confirmLabel: "Rename location",
+        cancelLabel: "Cancel",
+      });
+      if (!confirmed) return;
+    }
+
+    setSavingLocation(true);
+    try {
+      const response = await fetch(`/api/setup/update-location?locationId=${editingLocationId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(editLocationForm),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to update location");
+      }
+
+      const saved = data.location || {};
+      setLocations((prev) =>
+        prev.map((loc) => {
+          if (String(loc._id) === editingLocationId) return { ...loc, ...editLocationForm, ...saved };
+          // Only one location can power each website.
+          if (editLocationForm.publicSite && loc.publicSite === editLocationForm.publicSite) {
+            return { ...loc, publicSite: "" };
+          }
+          return loc;
+        })
+      );
+      clearSetupCache();
+      localStorage.removeItem("setupLocations");
+      showToastMessage({ title: "Location saved", text: data.message || "Location updated", fallbackTone: "success" });
+      setMessage(`✅ ${data.message || "Location updated"}`);
+      cancelEditLocation();
+    } catch (error) {
+      setMessage(`❌ ${error.message}`);
+    } finally {
+      setSavingLocation(false);
+    }
+  }, [cancelEditLocation, editLocationForm, editingLocationId, locations, showConfirm]);
+
+  /* =====================
      SUBMIT
   ===================== */
   const handleSubmit = async (e) => {
@@ -345,13 +425,74 @@ export default function Setup() {
                   <div className="space-y-3">
                     {locations.length ? locations.map((l, i) => (
                       <div key={l._id || `${l.name}-${i}`} className="bg-cyan-50 border border-cyan-200 p-4 rounded-lg">
+                        {editingLocationId && editingLocationId === String(l._id) && editLocationForm ? (
+                          <div className="space-y-3">
+                            <div className="text-xs font-semibold text-cyan-800">Editing · ID stays {l._id}</div>
+                            <Field label="Location Name" value={editLocationForm.name} onChange={(e) => setEditLocationForm((f) => ({ ...f, name: e.target.value }))} />
+                            <Field label="Address" value={editLocationForm.address} onChange={(e) => setEditLocationForm((f) => ({ ...f, address: e.target.value }))} />
+                            <Field label="Phone (separate several with commas)" value={editLocationForm.phone} onChange={(e) => setEditLocationForm((f) => ({ ...f, phone: e.target.value }))} />
+                            <Field label="Email" type="email" value={editLocationForm.email} onChange={(e) => setEditLocationForm((f) => ({ ...f, email: e.target.value }))} />
+                            <Field label="Code" value={editLocationForm.code} onChange={(e) => setEditLocationForm((f) => ({ ...f, code: e.target.value }))} />
+                            <div className="flex flex-col">
+                              <label className="block text-sm font-semibold text-gray-700 mb-1.5">Website using this location&apos;s details</label>
+                              <select
+                                value={editLocationForm.publicSite}
+                                onChange={(e) => setEditLocationForm((f) => ({ ...f, publicSite: e.target.value }))}
+                                className="border border-gray-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                              >
+                                <option value="">None</option>
+                                <option value="store">Store website (shop)</option>
+                                <option value="hotel">Hotel website</option>
+                              </select>
+                              <span className="mt-1 text-xs text-gray-500">The website shows this location&apos;s name, phone, email and address, and its stock and orders.</span>
+                            </div>
+                            <label className="flex items-center gap-2 text-sm text-gray-700">
+                              <input
+                                type="checkbox"
+                                checked={editLocationForm.isActive}
+                                onChange={(e) => setEditLocationForm((f) => ({ ...f, isActive: e.target.checked }))}
+                              />
+                              Location is active
+                            </label>
+                            <div className="flex gap-2">
+                              <button type="button" onClick={saveEditedLocation} disabled={savingLocation} className="btn-action-success flex-1">
+                                {savingLocation ? "Saving..." : "Save changes"}
+                              </button>
+                              <button type="button" onClick={cancelEditLocation} disabled={savingLocation} className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
                         <div className="flex items-start justify-between gap-3">
                           <div>
-                            <div className="font-semibold text-gray-900">{l.name}</div>
+                            <div className="font-semibold text-gray-900">
+                              {l.name}
+                              {l.publicSite && (
+                                <span className="ml-2 rounded-full bg-cyan-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+                                  {l.publicSite === "hotel" ? "Hotel website" : "Store website"}
+                                </span>
+                              )}
+                              {l.isActive === false && (
+                                <span className="ml-2 rounded-full bg-gray-300 px-2 py-0.5 text-[11px] font-semibold text-gray-700">Inactive</span>
+                              )}
+                            </div>
                             <div className="text-sm text-gray-600 mt-1">{l.address}</div>
                             <div className="text-sm text-gray-600">{l.phone}</div>
+                            {l.email && <div className="text-sm text-gray-600">{l.email}</div>}
                             {l._id && <div className="mt-1 text-[11px] text-cyan-700">ID locked: {l._id}</div>}
                           </div>
+                          <div className="flex shrink-0 flex-col gap-2">
+                          {l._id && isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => startEditLocation(l)}
+                              disabled={Boolean(editingLocationId)}
+                              className="rounded-lg border border-cyan-300 bg-white px-3 py-1.5 text-xs font-medium text-cyan-700 hover:bg-cyan-100 disabled:opacity-50"
+                            >
+                              Edit
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => removeLocation(i)}
@@ -361,7 +502,9 @@ export default function Setup() {
                           >
                             {checkingLocationId === String(l._id || "") ? "Checking..." : "Delete"}
                           </button>
+                          </div>
                         </div>
+                        )}
                       </div>
                     )) : <p className="text-gray-500 text-sm italic">No locations added yet</p>}
                   </div>

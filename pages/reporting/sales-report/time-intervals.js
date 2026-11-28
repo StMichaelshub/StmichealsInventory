@@ -2,7 +2,7 @@ import Layout from "@/components/Layout";
 import Loader from "@/components/Loader";
 import useProgress from "@/lib/useProgress";
 import { formatCurrency, formatNumber } from "@/lib/format";
-import { getDateTimeParts, getTodayDateKey, getWeekStartDateKey, isInTimeRange } from "@/lib/dateFilter";
+import { getDateTimeParts, getTodayDateKey, getWeekStartDateKey, isInTimeRange, getTransactionFetchWindow, toTransactionRangeQuery } from "@/lib/dateFilter";
 import {
   getReportDevice,
   getReportLocation,
@@ -35,7 +35,7 @@ export default function TimeIntervals() {
 
   async function fetchFilters() {
     try {
-      const res = await fetch("/api/transactions/transactions");
+      const res = await fetch(`/api/transactions/transactions${toTransactionRangeQuery(getTransactionFetchWindow("last90"))}`);
       const txRes = await res.json();
       if (txRes.success && txRes.transactions) {
         const locSet = new Set(); const staffSet = new Set();
@@ -55,7 +55,7 @@ export default function TimeIntervals() {
       setLoading(true);
       start();
       onFetch();
-      const res = await fetch("/api/transactions/transactions");
+      const res = await fetch(`/api/transactions/transactions${toTransactionRangeQuery(getTransactionFetchWindow(timeRange))}`);
       const txRes = await res.json();
       if (!txRes.success || !txRes.transactions) { setData(null); setLoading(false); return; }
 

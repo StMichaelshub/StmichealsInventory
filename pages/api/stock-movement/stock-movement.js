@@ -20,6 +20,18 @@ export default async function handler(req, res) {
   }
 
   const { fromLocationId, toLocationId, staffId, reason, products, notes, vendorName } = req.body;
+  const clientRequestId =
+    typeof req.body?.clientRequestId === "string" && req.body.clientRequestId.trim()
+      ? req.body.clientRequestId.trim().slice(0, 100)
+      : undefined;
+
+  const duplicateResponse = (existing) =>
+    res.status(200).json({
+      success: true,
+      duplicate: true,
+      message: "This stock movement was already saved",
+      data: { movementId: existing._id, transRef: existing.transRef, totalCostPrice: existing.totalCostPrice },
+    });
   const isOperationalLoss = reason === "Operational Loss";
 
   /* =========================
@@ -73,6 +85,12 @@ export default async function handler(req, res) {
   try {
     await mongooseConnect();
 
+    // Same form submitted twice (double-click, retry after a timeout): save it once.
+    if (clientRequestId) {
+      const existing = await StockMovement.findOne({ clientRequestId }).lean();
+      if (existing) return duplicateResponse(existing);
+    }
+
     /* =========================
        VALIDATE PRODUCTS
     ========================= */
@@ -103,8 +121,10 @@ export default async function handler(req, res) {
         });
       }
 
-      // If product is a child, resolve to parent and add qty to parent instead
-      if (product.isChildProduct && product.parentProduct) {
+      // A single unit sold out of a pack has no stock of its own: its stock is the
+      // pack's stock. Units are converted to packs (units / units-per-pack), the same
+      // way sales deduct them, so 12 bottles of a 12-pack add 1 pack, not 12.
+      if (product.isChildProduct && product.parentProduct && product.packType !== "pack") {
         const parentProduct = await Product.findById(product.parentProduct).select("_id name costPrice isStockManaged packType qtyPerPack");
         if (!parentProduct) {
           return res.status(400).json({
@@ -112,17 +132,21 @@ export default async function handler(req, res) {
           });
         }
 
-        // Merge qty into existing parent entry or create a new one
+        const unitsPerPack = Math.max(1, Number(parentProduct.qtyPerPack) || 1);
+        const packs = quantity / unitsPerPack;
+        const unitNote = `${quantity} x ${product.name} (= ${Math.round(packs * 1000) / 1000} pack${packs === 1 ? "" : "s"} of ${unitsPerPack})`;
+        totalCostPrice += (parentProduct.costPrice || 0) * packs;
+
         const existingParent = productsToCreate.find(p => String(p.productId) === String(parentProduct._id));
         if (existingParent) {
-          existingParent.quantity += quantity;
+          existingParent.quantity += packs;
+          existingParent.notes = [existingParent.notes, unitNote].filter(Boolean).join("; ");
         } else {
-          totalCostPrice += (parentProduct.costPrice || 0) * quantity;
           productsToCreate.push({
             productId: String(parentProduct._id),
-            quantity,
+            quantity: packs,
             expiryDate: expiryDate || null,
-            notes: item.notes || "",
+            notes: [item.notes, unitNote].filter(Boolean).join("; "),
             isStockManaged: parentProduct.isStockManaged !== false,
           });
         }
@@ -168,6 +192,7 @@ export default async function handler(req, res) {
               barcode: transRef,
               products: productsToCreate,
               notes: sanitizeMultilineText(notes),
+              ...(clientRequestId ? { clientRequestId } : {}),
             },
           ],
           { session }
@@ -256,6 +281,10 @@ export default async function handler(req, res) {
       },
     });
   } catch (err) {
+    if (err?.code === 11000 && clientRequestId) {
+      const existing = await StockMovement.findOne({ clientRequestId }).lean();
+      if (existing) return duplicateResponse(existing);
+    }
     console.error("❌ Stock movement error:", err);
     
     // Handle validation errors

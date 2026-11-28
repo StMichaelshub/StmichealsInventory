@@ -12,6 +12,7 @@ import {
   faBars,
   faTimes,
   faBook,
+  faBreadSlice,
 } from "@fortawesome/free-solid-svg-icons";
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
@@ -658,6 +659,7 @@ export default function Sidebar() {
               </ul>
             </li>
             )}
+            {canAccess("bakery") && renderMenuItem("/bakery", faBreadSlice, "Bakery")}
             {canAccess("till") && (
             <li key="/till" className={baseLink}>
               <a href="https://sales-point-app.vercel.app" target="_blank" rel="noopener noreferrer">
@@ -1181,6 +1183,16 @@ export default function Sidebar() {
                   )}
                 </ul>
               )}
+            </li>
+            )}
+
+            {/* Bakery */}
+            {canAccess("bakery") && (
+            <li onClick={closeMenu}>
+              <Link href="/bakery" className={`block ${pathname === "/bakery" ? mobileActiveLink : mobileBaseLink}`}>
+                <FontAwesomeIcon icon={faBreadSlice} className="w-5 h-5" />
+                <span>Bakery</span>
+              </Link>
             </li>
             )}
 

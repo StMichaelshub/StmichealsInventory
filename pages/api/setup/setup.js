@@ -306,6 +306,11 @@ async function handlePost(req, res) {
         email: loc.email || "",
         code: loc.code || "",
         isActive: loc.isActive !== false,
+        publicSite: ["store", "hotel"].includes(loc.publicSite)
+          ? loc.publicSite
+          : loc.publicSite === ""
+            ? ""
+            : existingLocation?.publicSite || "",
         // Per-location QR code data
         qrUrl: loc.qrUrl ?? existingLocation?.qrUrl ?? "",
         qrDataUrl: loc.qrDataUrl ?? existingLocation?.qrDataUrl ?? "",

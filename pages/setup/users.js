@@ -44,6 +44,7 @@ const ALL_PERMISSIONS = [
     { key: "stock.expiration-report", label: "Expiration Report" },
     { key: "stock.stock-history-levels", label: "Stock History Levels" },
   ]},
+  { key: "bakery", label: "Bakery", description: "Baking, batches out, returns and losses (an admin approves losses)" },
   { key: "reporting", label: "Reporting", description: "Sales reports, EOD reports, transactions", children: [
     { key: "reporting.sales-report", label: "Sales Report" },
     { key: "reporting.eod", label: "End of Day Reports" },
@@ -106,7 +107,7 @@ function getDefaultPermissions(role) {
     case "admin": return getAllPermissionKeys();
     case "inventory": return [
       "manage", "manage.products", "manage.archived", "manage.categories", "manage.vendors", "manage.purchase-orders",
-      "stock", "stock.management", "stock.movement", "stock.stock-take", "stock.stock-take-report", "stock.expiration-report", "stock.stock-history-levels",
+      "stock", "stock.management", "stock.movement", "stock.stock-take", "stock.stock-take-report", "stock.expiration-report", "stock.stock-history-levels", "bakery",
     ];
     case "account": return [
       "expenses", "expenses.entry", "expenses.analysis", "expenses.tax-analysis", "expenses.tax-personal", "expenses.credit-management",

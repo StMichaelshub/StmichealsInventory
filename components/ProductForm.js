@@ -293,7 +293,14 @@ export default function ProductForm(props) {
       images,
       properties,
       minStock: isRoomProduct ? 0 : (minStock === "" ? undefined : Number(minStock)),
-      quantity: isRoomProduct ? 0 : (quantity === "" ? undefined : Number(quantity)),
+      // New products start with the quantity entered. For an existing product the
+      // stock is only touched when an admin changed the figure, and then as a +/-
+      // change from what the form showed, so sales made meanwhile are kept.
+      ...(props._id
+        ? (!isRoomProduct && quantity !== "" && Number(quantity) !== Number(props.quantity ?? 0)
+            ? { stockAdjustment: { from: Number(props.quantity ?? 0), to: Number(quantity) } }
+            : {})
+        : { quantity: isRoomProduct ? 0 : (quantity === "" ? undefined : Number(quantity)) }),
       expiryDate,
       isPromotion,
       promoPrice: isPromotion ? promoPrice : "",

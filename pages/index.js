@@ -9,6 +9,8 @@ import { motion } from "framer-motion";
 import { Loader } from "@/components/ui";
 import useProgress from "@/lib/useProgress";
 import { getCachedSetup } from "@/lib/setupCache";
+import { useAuth } from "@/lib/useAuth";
+import { getTransactionFetchWindow, toTransactionRangeQuery } from "@/lib/dateFilter";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { aggregateProductSales } from "@/lib/product-sales-report";
 import {
@@ -188,6 +190,7 @@ function getOrderCustomerDisplayName(order) {
 
 export default function Home() {
   const router = useRouter();
+  const { hasPermission } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const { progress, start, onFetch, onProcess, complete } = useProgress();
@@ -273,17 +276,32 @@ export default function Home() {
 
       // Fetch transactional data in parallel (cannot cache - changes frequently)
       onFetch();
-      const [txRes, expenseRes, orderRes] = await Promise.all([
-        apiClient.get("/api/transactions/transactions"),
-        apiClient.get("/api/expenses"),
+      // Only the selected period (and the one before it, for the comparison) is
+      // loaded. Each part loads on its own, so a section the user can't see
+      // (e.g. expenses without the Expenses permission) doesn't blank the page.
+      const fetchWindow = getTransactionFetchWindow(selectedPeriod, {
+        startDate: customDateRange.startDate,
+        endDate: customDateRange.endDate,
+        includePrevious: true,
+      });
+      const canSeeExpenses = hasPermission("expenses");
+      const [txResult, expenseResult, orderResult] = await Promise.allSettled([
+        apiClient.get(`/api/transactions/transactions${toTransactionRangeQuery(fetchWindow)}`),
+        canSeeExpenses ? apiClient.get("/api/expenses") : Promise.resolve({ data: { expenses: [] } }),
         apiClient.get("/api/orders"),
       ]);
 
       onProcess();
-      setAllTransactions(txRes.data.transactions || []);
-      setAllExpenses(expenseRes.data.expenses || []);
+      if (txResult.status === "fulfilled") {
+        setAllTransactions(txResult.value.data.transactions || []);
+      } else {
+        console.error("Dashboard sales failed to load:", txResult.reason);
+      }
+      setAllExpenses(expenseResult.status === "fulfilled" ? expenseResult.value.data.expenses || [] : []);
       setAllOrders(
-        Array.isArray(orderRes.data?.orders) ? orderRes.data.orders : []
+        orderResult.status === "fulfilled" && Array.isArray(orderResult.value.data?.orders)
+          ? orderResult.value.data.orders
+          : []
       );
       
       setLastRefresh(new Date());
@@ -303,9 +321,12 @@ export default function Home() {
     }
   }
 
+  // Reload when the period changes (a custom period once both dates are set).
+  const customRangeReady = selectedPeriod !== "custom" || (customDateRange.startDate && customDateRange.endDate);
   useEffect(() => {
+    if (!customRangeReady) return;
     fetchDashboardData();
-  }, []);
+  }, [selectedPeriod, customDateRange.startDate, customDateRange.endDate, customRangeReady]);
 
   /* =======================
      DATE FILTER

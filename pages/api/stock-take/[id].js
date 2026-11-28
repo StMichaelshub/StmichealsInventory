@@ -91,32 +91,6 @@ function markItemCounted(item, countedQty, countedBy = "System") {
   item.reason = item.variance !== 0 ? (item.reason || "Stock Take") : "";
 }
 
-function completePartiallyCountedPackGroups(stockTake, countedBy = "System") {
-  const groups = new Map();
-
-  for (const item of stockTake.items || []) {
-    const productId = String(item.productId || "");
-    if (!productId) continue;
-    const group = groups.get(productId) || [];
-    group.push(item);
-    groups.set(productId, group);
-  }
-
-  for (const groupItems of groups.values()) {
-    const hasLooseUnits = groupItems.some((item) => item.countType === "loose-units");
-    if (!hasLooseUnits) continue;
-
-    const hasAnyCount = groupItems.some((item) => item.countedQty !== null && item.countedQty !== undefined);
-    if (!hasAnyCount) continue;
-
-    groupItems.forEach((item) => {
-      if (item.countedQty === null || item.countedQty === undefined) {
-        markItemCounted(item, 0, countedBy);
-      }
-    });
-  }
-}
-
 function mergeUniqueItems(existingItems = [], nextItems = []) {
   const merged = [...existingItems];
   const seenKeys = new Set(existingItems.map((item) => getItemKey(item)));
@@ -441,7 +415,9 @@ export default async function handler(req, res) {
           }
         }
 
-        completePartiallyCountedPackGroups(stockTake, req.user?.name || "System");
+        // Counting a pack's loose units no longer fills its packs row with 0: an
+        // uncounted packs row stays uncounted, so "Complete" asks for it instead of
+        // silently wiping the packs.
 
         recalcSummary(stockTake);
         await stockTake.save();
@@ -548,51 +524,56 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, message: "Adjustments already applied" });
         }
 
-        const productQtyMap = new Map();
+        // Apply the DIFFERENCE found by the count (counted - system stock when the
+        // count was completed) as +/-, never overwrite stock with the counted
+        // figure: sales and deliveries since the count must be kept.
+        // Claim the stock take first so applying twice can't double the changes.
+        const claimed = await StockTake.findOneAndUpdate(
+          { _id: stockTake._id, status: "approved", adjustmentApplied: { $ne: true } },
+          { $set: { adjustmentApplied: true, adjustedAt: new Date() } },
+          { new: true }
+        );
+        if (!claimed) {
+          return res.status(400).json({ success: false, message: "Adjustments already applied" });
+        }
+
+        const deltaByProduct = new Map();
         for (const item of stockTake.items) {
           if (item.status !== "counted" || item.countedQty === null) continue;
-
           const productId = String(item.productId);
-          if (!productQtyMap.has(productId)) {
-            productQtyMap.set(productId, { packs: null, looseUnits: 0, looseUnitsCounted: false, qtyPerPack: 1 });
-          }
-          const entry = productQtyMap.get(productId);
-
-          if (item.countType === "loose-units") {
-            entry.looseUnits = item.countedQty || 0;
-            entry.looseUnitsCounted = true;
-            entry.qtyPerPack = item.qtyPerPack || 1;
-          } else {
-            entry.packs = item.countedQty;
-          }
+          const qtyPerPack = Math.max(1, Number(item.qtyPerPack) || 1);
+          // Loose units are counted in units; everything else in packs/items.
+          const variance = Number(item.countedQty) - Number(item.systemQty || 0);
+          const delta = item.countType === "loose-units" ? variance / qtyPerPack : variance;
+          deltaByProduct.set(productId, (deltaByProduct.get(productId) || 0) + delta);
         }
 
         const bulkOps = [];
-        for (const [productId, { packs, looseUnits, looseUnitsCounted, qtyPerPack }] of productQtyMap.entries()) {
-          if (packs === null && !looseUnitsCounted) continue;
-
-          const finalQty = (packs ?? 0) + (looseUnits / qtyPerPack);
-          const current = await Product.findById(productId).select("quantity").lean();
-          if (!current || current.quantity === finalQty) continue;
-
+        for (const [productId, delta] of deltaByProduct.entries()) {
+          const rounded = Math.round(delta * 10000) / 10000;
+          if (!rounded) continue;
           bulkOps.push({
             updateOne: {
               filter: { _id: productId },
-              update: { $set: { quantity: finalQty } },
+              update: { $inc: { quantity: rounded } },
             },
           });
         }
 
-        if (bulkOps.length > 0) {
-          await Product.bulkWrite(bulkOps);
-          for (const [productId] of productQtyMap.entries()) {
-            await deriveChildQty(productId);
+        try {
+          if (bulkOps.length > 0) {
+            await Product.bulkWrite(bulkOps);
+            for (const [productId] of deltaByProduct.entries()) {
+              await deriveChildQty(productId);
+            }
           }
+        } catch (applyError) {
+          await StockTake.updateOne({ _id: stockTake._id }, { $set: { adjustmentApplied: false, adjustedAt: null } });
+          throw applyError;
         }
 
         stockTake.adjustmentApplied = true;
-        stockTake.adjustedAt = new Date();
-        await stockTake.save();
+        stockTake.adjustedAt = claimed.adjustedAt;
 
         return res.status(200).json({
           success: true,

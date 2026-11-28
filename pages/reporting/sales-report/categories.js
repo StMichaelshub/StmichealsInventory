@@ -1,6 +1,6 @@
 import Layout from "@/components/Layout";
 import Loader from "@/components/Loader";
-import { isInTimeRange, REPORT_TIME_ZONE } from "@/lib/dateFilter";
+import { isInTimeRange, REPORT_TIME_ZONE, getTransactionFetchWindow, toTransactionRangeQuery } from "@/lib/dateFilter";
 import useProgress from "@/lib/useProgress";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import {
@@ -58,7 +58,7 @@ export default function CategoriesSales() {
 
   async function fetchAllFilters() {
     try {
-      const res = await fetch("/api/transactions/transactions");
+      const res = await fetch(`/api/transactions/transactions${toTransactionRangeQuery(getTransactionFetchWindow("last90"))}`);
       const data = await res.json();
       const txs = data.transactions || [];
       const locSet = new Set();
@@ -80,7 +80,7 @@ export default function CategoriesSales() {
       start();
       onFetch();
       const [transRes, prodRes, catRes] = await Promise.all([
-        fetch("/api/transactions/transactions"),
+        fetch(`/api/transactions/transactions${toTransactionRangeQuery(getTransactionFetchWindow(timeRange))}`),
         fetch("/api/products"),
         fetch("/api/categories"),
       ]);

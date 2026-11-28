@@ -39,6 +39,7 @@ const ROUTE_PERMISSIONS = {
   "/stock/stock-take": "stock.stock-take",
   "/stock/expiration-report": "stock.expiration-report",
   "/stock": "stock",
+  "/bakery": "bakery",
   "/reporting/sales-report": "reporting.sales-report",
   "/reporting/end-of-day-report": "reporting.eod",
   "/reporting/transaction-report": ["reporting.transaction-report", "reporting.transactions"],

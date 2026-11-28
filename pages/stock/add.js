@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter } from "next/router";
 import Layout from "@/components/Layout";
 import { formatCurrency } from "@/lib/format";
@@ -278,7 +278,12 @@ export default function StockMovementAdd() {
     }
   };
 
+  // One id per filled-in form; the server saves a movement with the same id only once.
+  const newSubmissionId = () => `sm-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const submissionIdRef = useRef(null);
+
   const handleAddToStock = async () => {
+    if (isSubmitting) return;
     if (
       !fromLocation ||
       (requiresDestination && !toLocation) ||
@@ -322,7 +327,9 @@ export default function StockMovementAdd() {
         });
       } else {
         const transRef = Date.now().toString();
+        if (!submissionIdRef.current) submissionIdRef.current = newSubmissionId();
         const payload = {
+          clientRequestId: submissionIdRef.current,
           transRef,
           fromLocationId: fromLocation,
           toLocationId: requiresDestination ? toLocation : null,
@@ -360,6 +367,7 @@ export default function StockMovementAdd() {
         });
       }
 
+      submissionIdRef.current = null; // next movement gets a new id
       setFromLocation("");
       setToLocation("");
       setStaff("");
