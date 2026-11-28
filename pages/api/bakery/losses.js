@@ -3,7 +3,8 @@
  *
  * POST /api/bakery/losses
  *   { dayKey, items: [{ productId, qty, reason, notes }], clientRequestId }
- *   Records Warehouse bakery losses as "pending". Stock does NOT change yet.
+ *   Records Warehouse bakery losses (Pastry products only) as "pending".
+ *   Stock does NOT change yet.
  *
  * PUT /api/bakery/losses   (admins only)
  *   { id, action: "approve" | "reject", note }
@@ -14,9 +15,11 @@ import mongoose from "mongoose";
 import { isAdmin } from "@/lib/auth-middleware";
 import { BAKERY_LOSS_REASONS, BakeryLoss } from "@/models/Bakery";
 import {
+  NO_BAKERY_CATEGORY_MESSAGE,
   applyStockChanges,
   findLocation,
   getActor,
+  getBakeryCategories,
   getBakeryLocation,
   loadProductLines,
   newRequestId,
@@ -46,6 +49,9 @@ async function recordLosses(req, res) {
   const location = await getBakeryLocation();
   if (!location) throw new BakeryError(400, "There's no Warehouse location. Add one in Setup first.");
 
+  const bakeryCategories = await getBakeryCategories();
+  if (!bakeryCategories.ids.length) throw new BakeryError(400, NO_BAKERY_CATEGORY_MESSAGE);
+
   // Load each line on its own: two lines for the same bread can have different reasons.
   const records = [];
   const baseRequestId = newRequestId(body.clientRequestId);
@@ -53,7 +59,7 @@ async function recordLosses(req, res) {
   const actor = getActor(req);
 
   for (const [index, line] of lines.entries()) {
-    const { items, error } = await loadProductLines([line]);
+    const { items, error } = await loadProductLines([line], { allowedCategories: bakeryCategories.values });
     if (error) throw new BakeryError(400, error);
     const [item] = items;
     const reason = BAKERY_LOSS_REASONS.includes(line.reason) ? line.reason : "Other";

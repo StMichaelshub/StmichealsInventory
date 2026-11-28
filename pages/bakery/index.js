@@ -61,7 +61,7 @@ function ProductOption({ product, onPick }) {
 }
 
 /** Picks one product straight from the product list (search is optional). */
-function ProductPicker({ products, recentIds, value, onChange, locationName }) {
+function ProductPicker({ products, recentIds, value, onChange, locationName, categoryLabel, emptyMessage }) {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
 
@@ -116,7 +116,7 @@ function ProductPicker({ products, recentIds, value, onChange, locationName }) {
         onFocus={() => setOpen(true)}
         onClick={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
-        placeholder="Choose a product (tap or type)…"
+        placeholder={`Choose a ${categoryLabel} product (tap or type)…`}
         className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
       />
       {open && (
@@ -133,7 +133,11 @@ function ProductPicker({ products, recentIds, value, onChange, locationName }) {
           {shown.map((product) => (
             <ProductOption key={product._id} product={product} onPick={(picked) => { onChange(picked); setSearch(""); setOpen(false); }} />
           ))}
-          {shown.length === 0 && <li className="px-3 py-3 text-sm text-gray-500">No product matches &quot;{search}&quot;.</li>}
+          {shown.length === 0 && (
+            <li className="px-3 py-3 text-sm text-gray-500">
+              {searching ? `No ${categoryLabel} product matches "${search}".` : emptyMessage || `No ${categoryLabel} products yet.`}
+            </li>
+          )}
           {matches.length > shown.length && (
             <li className="px-3 py-2 text-xs text-gray-500">Showing {shown.length} of {matches.length}. Type to narrow the list.</li>
           )}
@@ -144,7 +148,7 @@ function ProductPicker({ products, recentIds, value, onChange, locationName }) {
 }
 
 /** Rows of product + quantity, with optional extra fields per row. */
-function LineEditor({ lines, setLines, products, recentIds, locationName, showValue = false, extra }) {
+function LineEditor({ lines, setLines, showValue = false, extra, ...pickerProps }) {
   const update = (key, patch) => setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
   return (
     <div className="space-y-3">
@@ -153,9 +157,7 @@ function LineEditor({ lines, setLines, products, recentIds, locationName, showVa
         return (
           <div key={line.key} className="grid grid-cols-1 gap-2 rounded-xl border border-gray-100 bg-gray-50 p-3 md:grid-cols-[minmax(0,2fr)_110px_auto] md:items-start">
             <ProductPicker
-              products={products}
-              recentIds={recentIds}
-              locationName={locationName}
+              {...pickerProps}
               value={line.product}
               onChange={(product) => update(line.key, { product })}
             />
@@ -262,6 +264,7 @@ export default function BakeryPage() {
   const [data, setData] = useState(null);
   const [products, setProducts] = useState([]);
   const [recentIds, setRecentIds] = useState([]);
+  const [productInfo, setProductInfo] = useState({ categoryLabel: "Pastry", message: "" });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -292,6 +295,7 @@ export default function BakeryPage() {
       setData(day);
       setProducts(list.products || []);
       setRecentIds(list.recentIds || []);
+      setProductInfo({ categoryLabel: list.categoryLabel || "Pastry", message: list.message || "" });
       setLoadError("");
     } catch (error) {
       setLoadError(error.message);
@@ -401,7 +405,13 @@ export default function BakeryPage() {
     [bakingLines]
   );
   const nextBatchOfDay = (data?.production?.length || 0) + 1;
-  const lineEditorProps = { products, recentIds, locationName };
+  const lineEditorProps = {
+    products,
+    recentIds,
+    locationName,
+    categoryLabel: productInfo.categoryLabel,
+    emptyMessage: productInfo.message,
+  };
 
   return (
     <Layout>
@@ -547,8 +557,9 @@ export default function BakeryPage() {
                         <Flame className="h-5 w-5 text-amber-600" /> Baking batch {nextBatchOfDay}
                       </h2>
                       <p className="mt-1 text-sm text-gray-500">
-                        What came out of the oven. On save it goes into stock for the {locationName} till and into this day&apos;s record.
+                        What came out of the oven ({productInfo.categoryLabel} products). On save it goes into stock for the {locationName} till and into this day&apos;s record.
                       </p>
+                      {productInfo.message && <p className="mt-1 text-xs font-medium text-amber-700">{productInfo.message}</p>}
                       {!isToday && (
                         <p className="mt-1 text-xs font-medium text-amber-700">
                           You&apos;re saving this for {dayKey}. The stock is added now.

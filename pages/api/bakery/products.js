@@ -1,10 +1,11 @@
 /**
  * GET /api/bakery/products
  *
- * The product list for the bakery forms: every product that isn't archived or a
- * room, with its cost price (bakery wholesale is at cost), stock, category name,
- * and whether the Warehouse till already sells it. `recentIds` are the products
- * baked in the last 60 days, so the usual bread is one tap away.
+ * The product list for the bakery forms: the products in the Pastry category (and
+ * categories under it) that aren't archived, with cost price (bakery wholesale is
+ * at cost), stock, category name, and whether the Warehouse till already sells
+ * them. `recentIds` are the products baked in the last 60 days, so the usual
+ * bread is one tap away.
  */
 import mongoose from "mongoose";
 import { mongooseConnect } from "@/lib/mongodb";
@@ -13,7 +14,14 @@ import Product from "@/models/Product";
 import { Category } from "@/models/Category";
 import { BakeryProduction } from "@/models/Bakery";
 import { addDaysToDateKey, getTodayDateKey } from "@/lib/dateFilter";
-import { getBakeryLocation, isProductAtLocation, toMoney } from "@/lib/bakery";
+import {
+  BAKERY_CATEGORY_LABEL,
+  NO_BAKERY_CATEGORY_MESSAGE,
+  getBakeryCategories,
+  getBakeryLocation,
+  isProductAtLocation,
+  toMoney,
+} from "@/lib/bakery";
 
 const MAX_PRODUCTS = 3000;
 
@@ -24,15 +32,25 @@ export default async function handler(req, res) {
 
   try {
     await mongooseConnect();
-    const location = await getBakeryLocation();
+    const [location, bakeryCategories] = await Promise.all([getBakeryLocation(), getBakeryCategories()]);
+    if (!bakeryCategories.ids.length) {
+      return res.status(200).json({
+        success: true,
+        location: location ? { _id: location._id, name: location.name } : null,
+        categoryLabel: BAKERY_CATEGORY_LABEL,
+        message: NO_BAKERY_CATEGORY_MESSAGE,
+        products: [],
+        recentIds: [],
+      });
+    }
 
     const [products, categories, recentIds] = await Promise.all([
-      Product.find({ isArchived: { $ne: true }, productType: { $ne: "room" } })
+      Product.find({ isArchived: { $ne: true }, productType: { $ne: "room" }, category: { $in: bakeryCategories.values } })
         .select("_id name barcode costPrice quantity category locations")
         .sort({ name: 1 })
         .limit(MAX_PRODUCTS)
         .lean(),
-      Category.find({}).select("_id name").lean(),
+      Category.find({ _id: { $in: bakeryCategories.ids } }).select("_id name").lean(),
       location
         ? BakeryProduction.distinct("items.productId", {
             locationId: location._id,
@@ -53,7 +71,7 @@ export default async function handler(req, res) {
         barcode: product.barcode || "",
         costPrice: toMoney(product.costPrice),
         quantity: Number(product.quantity || 0),
-        category: categoryNames.get(categoryId) || "",
+        category: categoryNames.get(categoryId) || categoryId.trim(),
         onTill: Boolean(location) && isProductAtLocation(product, location) && categoryOnTill,
       };
     });
@@ -61,6 +79,8 @@ export default async function handler(req, res) {
     return res.status(200).json({
       success: true,
       location: location ? { _id: location._id, name: location.name } : null,
+      categoryLabel: BAKERY_CATEGORY_LABEL,
+      message: list.length ? "" : `No products in the ${BAKERY_CATEGORY_LABEL} category yet. Add them in Products.`,
       products: list,
       recentIds: recentIds.map(String),
     });

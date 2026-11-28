@@ -2,6 +2,7 @@
  * POST /api/bakery/production
  * Body: { dayKey, items: [{ productId, qty }], notes, clientRequestId }
  *
+ * Only products in the Pastry category (or a category under it) are accepted.
  * Saves a baking batch for the Warehouse (numbered BK-YYYYMMDD-NNN) and adds the
  * bread to stock straight away, so the Warehouse till can sell it as units.
  * If a product (or its category) isn't on the Warehouse till yet, it is added.
@@ -9,8 +10,10 @@
  */
 import { BakeryProduction } from "@/models/Bakery";
 import {
+  NO_BAKERY_CATEGORY_MESSAGE,
   applyStockChanges,
   getActor,
+  getBakeryCategories,
   getBakeryLocation,
   loadProductLines,
   newRequestId,
@@ -43,7 +46,10 @@ export default async function handler(req, res) {
     const location = await getBakeryLocation();
     if (!location) throw new BakeryError(400, "There's no Warehouse location. Add one in Setup first.");
 
-    const { items, error } = await loadProductLines(body.items);
+    const bakeryCategories = await getBakeryCategories();
+    if (!bakeryCategories.ids.length) throw new BakeryError(400, NO_BAKERY_CATEGORY_MESSAGE);
+
+    const { items, error } = await loadProductLines(body.items, { allowedCategories: bakeryCategories.values });
     if (error) throw new BakeryError(400, error);
 
     const dayKey = resolveDayKey(body.dayKey);
