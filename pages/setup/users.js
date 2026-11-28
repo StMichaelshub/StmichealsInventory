@@ -44,7 +44,7 @@ const ALL_PERMISSIONS = [
     { key: "stock.expiration-report", label: "Expiration Report" },
     { key: "stock.stock-history-levels", label: "Stock History Levels" },
   ]},
-  { key: "bakery", label: "Bakery", description: "Baking, batches out, returns and losses (an admin approves losses)" },
+  { key: "bakery", label: "Bakery", description: "Baking batches and losses (an admin approves losses)" },
   { key: "reporting", label: "Reporting", description: "Sales reports, EOD reports, transactions", children: [
     { key: "reporting.sales-report", label: "Sales Report" },
     { key: "reporting.eod", label: "End of Day Reports" },

@@ -1,10 +1,11 @@
 /**
- * Bakery records.
+ * Bakery records (the bakery works from the Warehouse).
  *
- * - BakeryProduction: bread baked on a day. Adds to stock straight away.
- * - BakeryBatch: bread sent out to a seller (wholesale). Stock leaves when the
- *   batch is sent out; unsold bread comes back into stock when the batch is
- *   closed, and the bread that was sold is saved as a sale at cost price.
+ * - BakeryProduction: a baking batch (BK-YYYYMMDD-NNN). Adds to stock straight
+ *   away, so the Warehouse till can sell it as units.
+ * - BakeryBatch: bread sent out to a seller (wholesale at cost). Switched off for
+ *   now (see BAKERY_BATCH_SALES_ENABLED in lib/bakery.js); kept for the customer
+ *   bakery system that comes later.
  * - BakeryLoss: damaged / stale bread. Waits for an admin; stock is only taken
  *   off when an admin approves it.
  *
@@ -41,6 +42,8 @@ const ProductionItemSchema = new Schema(
 const BakeryProductionSchema = new Schema(
   {
     ...LocationFields,
+    // Baking batch number, e.g. BK-20261128-002 (also the stock history reference)
+    batchNumber: { type: String, required: true, unique: true },
     items: { type: [ProductionItemSchema], default: [] },
     totalCost: { type: Number, default: 0 },
     notes: { type: String, default: "" },

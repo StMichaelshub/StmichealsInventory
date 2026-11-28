@@ -2,8 +2,8 @@
  * Bakery losses (damaged, stale or burnt bread).
  *
  * POST /api/bakery/losses
- *   { dayKey, locationId, items: [{ productId, qty, reason, notes }], clientRequestId }
- *   Records losses as "pending". Stock does NOT change yet.
+ *   { dayKey, items: [{ productId, qty, reason, notes }], clientRequestId }
+ *   Records Warehouse bakery losses as "pending". Stock does NOT change yet.
  *
  * PUT /api/bakery/losses   (admins only)
  *   { id, action: "approve" | "reject", note }
@@ -17,6 +17,7 @@ import {
   applyStockChanges,
   findLocation,
   getActor,
+  getBakeryLocation,
   loadProductLines,
   newRequestId,
   recordStockMovement,
@@ -42,8 +43,8 @@ async function recordLosses(req, res) {
   const lines = Array.isArray(body.items) ? body.items.filter((line) => line?.productId || Number(line?.qty)) : [];
   if (!lines.length) throw new BakeryError(400, "Add at least one product.");
 
-  const location = await findLocation(body.locationId);
-  if (!location) throw new BakeryError(400, "Choose a location.");
+  const location = await getBakeryLocation();
+  if (!location) throw new BakeryError(400, "There's no Warehouse location. Add one in Setup first.");
 
   // Load each line on its own: two lines for the same bread can have different reasons.
   const records = [];

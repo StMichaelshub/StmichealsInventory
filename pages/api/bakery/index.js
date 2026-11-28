@@ -1,17 +1,17 @@
 /**
- * GET /api/bakery?date=YYYY-MM-DD&locationId=...
+ * GET /api/bakery?date=YYYY-MM-DD
  *
- * The bakery day sheet: baking, batches, losses and, per product, what was
- * baked, sent out, returned, sold in batches, sold as units on the till, lost,
+ * The bakery day record for the Warehouse: the baking batches saved that day,
+ * the losses, and per product what was baked, sold as units on the tills, lost,
  * and what is in stock now. Also returns every loss still waiting for an admin.
  */
 import mongoose from "mongoose";
 import { mongooseConnect } from "@/lib/mongodb";
 import { authMiddleware, isAdmin } from "@/lib/auth-middleware";
-import { BakeryBatch, BakeryLoss, BakeryProduction } from "@/models/Bakery";
+import { BakeryLoss, BakeryProduction } from "@/models/Bakery";
 import Product from "@/models/Product";
 import Transaction from "@/models/Transactions";
-import { BAKERY_SALES_CHANNEL, findLocation, getLagosDayRange, resolveDayKey, toMoney, toQty } from "@/lib/bakery";
+import { BAKERY_SALES_CHANNEL, getBakeryLocation, getLagosDayRange, resolveDayKey, toMoney, toQty } from "@/lib/bakery";
 
 export default async function handler(req, res) {
   const authError = authMiddleware(req, res);
@@ -25,20 +25,19 @@ export default async function handler(req, res) {
     await mongooseConnect();
 
     const dayKey = resolveDayKey(req.query.date);
-    const location = await findLocation(req.query.locationId);
+    const location = await getBakeryLocation();
     if (!location) {
-      return res.status(400).json({ success: false, message: "Choose a location." });
+      return res.status(400).json({ success: false, message: "There's no Warehouse location. Add one in Setup first." });
     }
 
     const dayFilter = { locationId: location._id, dayKey };
-    const [production, batches, losses, pendingLosses] = await Promise.all([
+    const [production, losses, pendingLosses] = await Promise.all([
       BakeryProduction.find(dayFilter).sort({ createdAt: -1 }).lean(),
-      BakeryBatch.find(dayFilter).sort({ createdAt: -1 }).lean(),
       BakeryLoss.find(dayFilter).sort({ createdAt: -1 }).lean(),
       BakeryLoss.find({ status: "pending" }).sort({ createdAt: 1 }).limit(200).lean(),
     ]);
 
-    // One row per product touched today.
+    // One row per product baked or lost that day.
     const rows = new Map();
     const rowFor = (productId, name, unitCost) => {
       const key = String(productId);
@@ -48,11 +47,9 @@ export default async function handler(req, res) {
           name: name || "",
           unitCost: toMoney(unitCost),
           baked: 0,
-          sentOut: 0,
-          stillOut: 0,
-          returned: 0,
-          soldInBatches: 0,
-          soldAsUnits: 0,
+          bakingBatches: 0,
+          soldHere: 0,
+          soldElsewhere: 0,
           lossesApproved: 0,
           lossesPending: 0,
           inStock: 0,
@@ -63,23 +60,11 @@ export default async function handler(req, res) {
 
     production.forEach((entry) =>
       (entry.items || []).forEach((item) => {
-        rowFor(item.productId, item.name, item.unitCost).baked += Number(item.qty || 0);
+        const row = rowFor(item.productId, item.name, item.unitCost);
+        row.baked += Number(item.qty || 0);
+        row.bakingBatches += 1;
       })
     );
-    batches
-      .filter((batch) => batch.status !== "cancelled")
-      .forEach((batch) =>
-        (batch.items || []).forEach((item) => {
-          const row = rowFor(item.productId, item.name, item.unitCost);
-          row.sentOut += Number(item.qtyOut || 0);
-          if (batch.status === "out") {
-            row.stillOut += Number(item.qtyOut || 0);
-          } else {
-            row.returned += Number(item.qtyReturned || 0);
-            row.soldInBatches += Number(item.qtyOut || 0) - Number(item.qtyReturned || 0);
-          }
-        })
-      );
     losses.forEach((loss) => {
       const row = rowFor(loss.productId, loss.name, loss.unitCost);
       if (loss.status === "approved") row.lossesApproved += Number(loss.qty || 0);
@@ -92,14 +77,14 @@ export default async function handler(req, res) {
       const { start, end } = getLagosDayRange(dayKey);
 
       const [unitSales, products] = await Promise.all([
-        // Bread sold one by one on the till that day (not the batch sales).
+        // Units sold on the tills that day. Every till sells from the same stock,
+        // so sales at other locations are counted too (shown separately).
         Transaction.aggregate([
           {
             $match: {
               createdAt: { $gte: start, $lte: end },
               status: { $in: ["completed", "credit"] },
               salesChannel: { $ne: BAKERY_SALES_CHANNEL },
-              $or: [{ locationId: location._id }, { location: location.name }],
             },
           },
           { $unwind: "$items" },
@@ -107,7 +92,15 @@ export default async function handler(req, res) {
           { $match: { "items.productId": { $in: [...objectIds, ...productIds] } } },
           {
             $group: {
-              _id: { $toString: "$items.productId" },
+              _id: {
+                productId: { $toString: "$items.productId" },
+                here: {
+                  $or: [
+                    { $eq: [{ $toString: "$locationId" }, String(location._id)] },
+                    { $eq: ["$location", location.name] },
+                  ],
+                },
+              },
               qty: { $sum: { $ifNull: ["$items.qty", { $ifNull: ["$items.quantity", 0] }] } },
             },
           },
@@ -116,8 +109,10 @@ export default async function handler(req, res) {
       ]);
 
       unitSales.forEach((sale) => {
-        const row = rows.get(String(sale._id));
-        if (row) row.soldAsUnits += Number(sale.qty || 0);
+        const row = rows.get(String(sale._id.productId));
+        if (!row) return;
+        if (sale._id.here) row.soldHere += Number(sale.qty || 0);
+        else row.soldElsewhere += Number(sale.qty || 0);
       });
       products.forEach((product) => {
         const row = rows.get(String(product._id));
@@ -129,31 +124,19 @@ export default async function handler(req, res) {
     }
 
     const sheet = [...rows.values()]
-      .map((row) => {
-        const clean = Object.fromEntries(
-          Object.entries(row).map(([key, value]) => [key, typeof value === "number" ? toQty(value) : value])
-        );
-        // Baked today but not sent out in a batch: stays for unit sales on the till.
-        clean.keptBack = toQty(clean.baked - clean.sentOut);
-        return clean;
-      })
+      .map((row) =>
+        Object.fromEntries(
+          Object.entries(row).map(([key, value]) => [key, typeof value === "number" && key !== "unitCost" ? toQty(value) : value])
+        )
+      )
       .sort((a, b) => a.name.localeCompare(b.name));
 
-    const activeBatches = batches.filter((batch) => batch.status !== "cancelled");
     const totals = {
+      bakingBatches: production.length,
       bakedQty: toQty(sheet.reduce((sum, row) => sum + row.baked, 0)),
       bakedValue: toMoney(production.reduce((sum, entry) => sum + Number(entry.totalCost || 0), 0)),
-      valueOut: toMoney(activeBatches.reduce((sum, batch) => sum + Number(batch.valueOut || 0), 0)),
-      valueReturned: toMoney(
-        activeBatches.filter((batch) => batch.status === "closed").reduce((sum, batch) => sum + Number(batch.valueReturned || 0), 0)
-      ),
-      valueSold: toMoney(
-        activeBatches.filter((batch) => batch.status === "closed").reduce((sum, batch) => sum + Number(batch.valueSold || 0), 0)
-      ),
-      valueStillOut: toMoney(
-        activeBatches.filter((batch) => batch.status === "out").reduce((sum, batch) => sum + Number(batch.valueOut || 0), 0)
-      ),
-      batchesOut: activeBatches.filter((batch) => batch.status === "out").length,
+      soldHereQty: toQty(sheet.reduce((sum, row) => sum + row.soldHere, 0)),
+      soldElsewhereQty: toQty(sheet.reduce((sum, row) => sum + row.soldElsewhere, 0)),
       lossValueApproved: toMoney(losses.filter((loss) => loss.status === "approved").reduce((sum, loss) => sum + Number(loss.value || 0), 0)),
       lossesPending: pendingLosses.length,
     };
@@ -161,10 +144,9 @@ export default async function handler(req, res) {
     return res.status(200).json({
       success: true,
       dayKey,
-      location,
+      location: { _id: location._id, name: location.name },
       canApprove: isAdmin(req),
       production,
-      batches,
       losses,
       pendingLosses,
       sheet,

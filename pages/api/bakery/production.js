@@ -1,23 +1,32 @@
 /**
  * POST /api/bakery/production
- * Body: { dayKey, locationId, items: [{ productId, qty }], notes, clientRequestId }
+ * Body: { dayKey, items: [{ productId, qty }], notes, clientRequestId }
  *
- * Records bread baked on a day and adds it to stock straight away. Also saves a
- * "Bakery production" restock in stock history.
+ * Saves a baking batch for the Warehouse (numbered BK-YYYYMMDD-NNN) and adds the
+ * bread to stock straight away, so the Warehouse till can sell it as units.
+ * If a product (or its category) isn't on the Warehouse till yet, it is added.
+ * Also saves a "Bakery production" restock in stock history.
  */
 import { BakeryProduction } from "@/models/Bakery";
 import {
   applyStockChanges,
-  findLocation,
   getActor,
+  getBakeryLocation,
   loadProductLines,
   newRequestId,
+  nextBatchNumber,
+  putProductsOnTill,
   recordStockMovement,
   resolveDayKey,
   syncDerivedQuantities,
   toMoney,
 } from "@/lib/bakery";
 import { BakeryError, inTransaction, isDuplicateKey, prepareBakeryWrite, sendBakeryError } from "@/lib/bakeryRoute";
+
+const duplicateResponse = async (res, clientRequestId) => {
+  const existing = await BakeryProduction.findOne({ clientRequestId }).lean();
+  return existing ? res.status(200).json({ success: true, duplicate: true, production: existing }) : null;
+};
 
 export default async function handler(req, res) {
   if (!(await prepareBakeryWrite(req, res, ["POST"]))) return;
@@ -27,12 +36,12 @@ export default async function handler(req, res) {
 
   try {
     if (clientRequestId) {
-      const existing = await BakeryProduction.findOne({ clientRequestId }).lean();
-      if (existing) return res.status(200).json({ success: true, duplicate: true, production: existing });
+      const sent = await duplicateResponse(res, clientRequestId);
+      if (sent) return sent;
     }
 
-    const location = await findLocation(body.locationId);
-    if (!location) throw new BakeryError(400, "Choose a location.");
+    const location = await getBakeryLocation();
+    if (!location) throw new BakeryError(400, "There's no Warehouse location. Add one in Setup first.");
 
     const { items, error } = await loadProductLines(body.items);
     if (error) throw new BakeryError(400, error);
@@ -40,48 +49,66 @@ export default async function handler(req, res) {
     const dayKey = resolveDayKey(body.dayKey);
     const actor = getActor(req);
     const costByProduct = new Map(items.map((item) => [String(item.productId), item.unitCost]));
+    const notes = String(body.notes || "").trim().slice(0, 500);
 
-    const { production, deriveIds } = await inTransaction(async (session) => {
-      const [created] = await BakeryProduction.create(
-        [
-          {
-            dayKey,
-            locationId: location._id,
-            locationName: location.name,
-            items: items.map(({ productId, name, qty, unitCost }) => ({ productId, name, qty, unitCost })),
-            totalCost: toMoney(items.reduce((sum, item) => sum + item.qty * item.unitCost, 0)),
-            notes: String(body.notes || "").trim().slice(0, 500),
-            recordedBy: actor,
-            clientRequestId,
-          },
-        ],
-        { session }
-      );
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        const batchNumber = await nextBatchNumber(BakeryProduction, "BK", dayKey);
+        const { production, deriveIds, addedToTill } = await inTransaction(async (session) => {
+          const [created] = await BakeryProduction.create(
+            [
+              {
+                dayKey,
+                batchNumber,
+                locationId: location._id,
+                locationName: location.name,
+                items: items.map(({ productId, name, qty, unitCost }) => ({ productId, name, qty, unitCost })),
+                totalCost: toMoney(items.reduce((sum, item) => sum + item.qty * item.unitCost, 0)),
+                notes,
+                recordedBy: actor,
+                clientRequestId,
+              },
+            ],
+            { session }
+          );
 
-      const stock = await applyStockChanges(
-        items.map((item) => ({ productId: item.productId, units: item.qty })),
-        { session }
-      );
-      const movement = await recordStockMovement({
-        kind: "production",
-        location,
-        resolved: stock.resolved,
-        costByProduct,
-        notes: `Bakery production for ${dayKey} by ${actor.name}`,
-        session,
-      });
-      created.stockMovementId = movement._id;
-      await created.save({ session });
-      return { production: created.toObject(), deriveIds: stock.deriveIds };
-    });
+          const stock = await applyStockChanges(
+            items.map((item) => ({ productId: item.productId, units: item.qty })),
+            { session }
+          );
+          const tillChanges = await putProductsOnTill(
+            items.map((item) => item.productId),
+            location,
+            { session }
+          );
+          const movement = await recordStockMovement({
+            kind: "production",
+            location,
+            resolved: stock.resolved,
+            costByProduct,
+            reference: batchNumber,
+            notes: `Baking batch ${batchNumber} for ${dayKey} by ${actor.name}${notes ? `: ${notes}` : ""}`,
+            session,
+          });
+          created.stockMovementId = movement._id;
+          await created.save({ session });
+          return { production: created.toObject(), deriveIds: stock.deriveIds, addedToTill: tillChanges };
+        });
 
-    await syncDerivedQuantities(deriveIds);
-    return res.status(201).json({ success: true, production });
-  } catch (error) {
-    if (clientRequestId && isDuplicateKey(error, "clientRequestId")) {
-      const existing = await BakeryProduction.findOne({ clientRequestId }).lean();
-      return res.status(200).json({ success: true, duplicate: true, production: existing });
+        await syncDerivedQuantities(deriveIds);
+        return res.status(201).json({ success: true, production, addedToTill });
+      } catch (error) {
+        if (clientRequestId && isDuplicateKey(error, "clientRequestId")) {
+          const sent = await duplicateResponse(res, clientRequestId);
+          if (sent) return sent;
+        }
+        // Another baking batch took this number (or its stock reference) at the same moment.
+        if (isDuplicateKey(error, "batchNumber") || isDuplicateKey(error, "transRef")) continue;
+        throw error;
+      }
     }
-    return sendBakeryError(res, error, "Could not save the baking.");
+    throw new BakeryError(409, "Couldn't number the baking batch. Please try again.");
+  } catch (error) {
+    return sendBakeryError(res, error, "Could not save the baking batch.");
   }
 }

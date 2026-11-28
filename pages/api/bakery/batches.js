@@ -1,8 +1,11 @@
 /**
  * Bakery batches (bread sent out to a seller, sold at cost price).
  *
+ * SWITCHED OFF FOR NOW: answers 404 while BAKERY_BATCH_SALES_ENABLED (lib/bakery.js)
+ * is false. Kept for the customer bakery system that comes later.
+ *
  * POST /api/bakery/batches
- *   { dayKey, locationId, customerName, customerPhone, items: [{ productId, qty }], notes, clientRequestId }
+ *   { dayKey, customerName, customerPhone, items: [{ productId, qty }], notes, clientRequestId }
  *   Sends a batch out. The bread leaves stock now.
  *
  * PUT /api/bakery/batches
@@ -18,11 +21,12 @@ import { BakeryBatch } from "@/models/Bakery";
 import Transaction from "@/models/Transactions";
 import { getTodayDateKey } from "@/lib/dateFilter";
 import {
+  BAKERY_BATCH_SALES_ENABLED,
   BAKERY_SALES_CHANNEL,
   BAKERY_TENDER_NAME,
   applyStockChanges,
-  findLocation,
   getActor,
+  getBakeryLocation,
   loadProductLines,
   newRequestId,
   nextBatchNumber,
@@ -35,6 +39,9 @@ import {
 import { BakeryError, inTransaction, isDuplicateKey, prepareBakeryWrite, sendBakeryError } from "@/lib/bakeryRoute";
 
 export default async function handler(req, res) {
+  if (!BAKERY_BATCH_SALES_ENABLED) {
+    return res.status(404).json({ success: false, message: "Bakery batch sales are switched off for now." });
+  }
   if (!(await prepareBakeryWrite(req, res, ["POST", "PUT"]))) return;
 
   try {
@@ -60,8 +67,8 @@ async function sendOut(req, res) {
   const customerName = String(body.customerName || "").trim().slice(0, 120);
   if (!customerName) throw new BakeryError(400, "Enter who the batch is going to.");
 
-  const location = await findLocation(body.locationId);
-  if (!location) throw new BakeryError(400, "Choose a location.");
+  const location = await getBakeryLocation();
+  if (!location) throw new BakeryError(400, "There's no Warehouse location. Add one in Setup first.");
 
   const { items, error } = await loadProductLines(body.items);
   if (error) throw new BakeryError(400, error);
@@ -79,7 +86,7 @@ async function sendOut(req, res) {
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
-      const batchNumber = await nextBatchNumber(dayKey, attempt);
+      const batchNumber = await nextBatchNumber(BakeryBatch, "BB", dayKey);
       const { batch, deriveIds } = await inTransaction(async (session) => {
         const [created] = await BakeryBatch.create(
           [
