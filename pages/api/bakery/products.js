@@ -55,6 +55,7 @@ export default async function handler(req, res) {
         ? BakeryProduction.distinct("items.productId", {
             locationId: location._id,
             dayKey: { $gte: addDaysToDateKey(getTodayDateKey(), -60) },
+            status: { $ne: "voided" },
           })
         : [],
     ]);

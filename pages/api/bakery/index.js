@@ -1,9 +1,10 @@
 /**
  * GET /api/bakery?date=YYYY-MM-DD
  *
- * The bakery day record for the Warehouse: the baking batches saved that day,
- * the losses, and per product what was baked, sold as units on the tills, lost,
- * and what is in stock now. Also returns every loss still waiting for an admin.
+ * The bakery day record for the Warehouse: the baking batches saved that day
+ * (removed ones are listed but not counted), the losses, and per product what was
+ * baked, sold as units on the tills, lost, and what is in stock now. Also returns
+ * every loss still waiting for an admin.
  */
 import mongoose from "mongoose";
 import { mongooseConnect } from "@/lib/mongodb";
@@ -58,7 +59,8 @@ export default async function handler(req, res) {
       return rows.get(key);
     };
 
-    production.forEach((entry) =>
+    const activeProduction = production.filter((entry) => entry.status !== "voided");
+    activeProduction.forEach((entry) =>
       (entry.items || []).forEach((item) => {
         const row = rowFor(item.productId, item.name, item.unitCost);
         row.baked += Number(item.qty || 0);
@@ -132,9 +134,10 @@ export default async function handler(req, res) {
       .sort((a, b) => a.name.localeCompare(b.name));
 
     const totals = {
-      bakingBatches: production.length,
+      bakingBatches: activeProduction.length,
+      removedBatches: production.length - activeProduction.length,
       bakedQty: toQty(sheet.reduce((sum, row) => sum + row.baked, 0)),
-      bakedValue: toMoney(production.reduce((sum, entry) => sum + Number(entry.totalCost || 0), 0)),
+      bakedValue: toMoney(activeProduction.reduce((sum, entry) => sum + Number(entry.totalCost || 0), 0)),
       soldHereQty: toQty(sheet.reduce((sum, row) => sum + row.soldHere, 0)),
       soldElsewhereQty: toQty(sheet.reduce((sum, row) => sum + row.soldElsewhere, 0)),
       lossValueApproved: toMoney(losses.filter((loss) => loss.status === "approved").reduce((sum, loss) => sum + Number(loss.value || 0), 0)),
@@ -146,6 +149,8 @@ export default async function handler(req, res) {
       dayKey,
       location: { _id: location._id, name: location.name },
       canApprove: isAdmin(req),
+      // Only an admin can correct or remove a baking batch.
+      canEditBatches: isAdmin(req),
       production,
       losses,
       pendingLosses,

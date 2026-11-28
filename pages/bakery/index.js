@@ -4,7 +4,23 @@ import Loader from "@/components/Loader";
 import { useDialog } from "@/components/DialogProvider";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { getTodayDateKey } from "@/lib/dateFilter";
-import { CheckCircle2, ClipboardList, Flame, MapPin, PackageMinus, Plus, RefreshCw, Trash2, X, XCircle } from "lucide-react";
+import {
+  Ban,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  Flame,
+  History,
+  MapPin,
+  PackageMinus,
+  Pencil,
+  Plus,
+  RefreshCw,
+  StickyNote,
+  Trash2,
+  X,
+  XCircle,
+} from "lucide-react";
 
 const LOSS_REASONS = ["Damaged", "Stale / expired", "Burnt", "Other"];
 const TABS = [
@@ -257,6 +273,212 @@ function StatusBadge({ status }) {
   );
 }
 
+/** Lines → [{ productId, name, qty }], adding up lines for the same product. */
+function linesToItems(lines) {
+  const merged = new Map();
+  lines.forEach((line) => {
+    const amount = Number(line.qty || 0);
+    if (!line.product || !(amount > 0)) return;
+    const current = merged.get(line.product._id) || { productId: line.product._id, name: line.product.name, qty: 0 };
+    current.qty += amount;
+    merged.set(line.product._id, current);
+  });
+  return [...merged.values()];
+}
+
+/** Products whose quantity differs between two versions of a batch. */
+function describeChanges(before = [], after = []) {
+  const rows = new Map();
+  before.forEach((item) => rows.set(String(item.productId), { name: item.name, before: Number(item.qty || 0), after: 0 }));
+  after.forEach((item) => {
+    const key = String(item.productId);
+    const row = rows.get(key) || { name: item.name, before: 0, after: 0 };
+    row.after = Number(item.qty || 0);
+    rows.set(key, row);
+  });
+  return [...rows.values()].filter((row) => Math.abs(row.after - row.before) > 0.00001);
+}
+
+const signed = (value) => `${value > 0 ? "+" : "−"}${qty(Math.abs(value))}`;
+const stamp = (value) =>
+  value
+    ? new Date(value).toLocaleString("en-NG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos" })
+    : "";
+
+function EditHistory({ edits }) {
+  if (!edits?.length) return null;
+  return (
+    <ul className="mt-3 space-y-2 border-t border-dashed border-gray-200 pt-3">
+      {[...edits].reverse().map((edit, index) => {
+        const changes = edit.action === "void" ? [] : describeChanges(edit.before, edit.after);
+        const notesChanged = edit.action === "edit" && (edit.notesBefore || "") !== (edit.notesAfter || "");
+        return (
+          <li key={`${edit.at}-${index}`} className="flex gap-2 text-xs text-gray-600">
+            <History className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gray-400" />
+            <div className="min-w-0">
+              <p>
+                <span className="font-semibold text-gray-800">{edit.action === "void" ? "Removed" : "Corrected"}</span> by {edit.by?.name || "admin"} · {stamp(edit.at)}
+              </p>
+              {changes.length > 0 && (
+                <p className="text-gray-500">{changes.map((change) => `${change.name} ${qty(change.before)} → ${qty(change.after)}`).join(" · ")}</p>
+              )}
+              {notesChanged && <p className="text-gray-500">Notes changed</p>}
+              {edit.reason && <p className="italic text-gray-500">“{edit.reason}”</p>}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** One baking batch in the day's list. Shows the editor inside when an admin edits it. */
+function BakingBatchCard({ entry, canEdit, editing, onEdit, children }) {
+  const removed = entry.status === "voided";
+  const corrected = (entry.edits || []).some((edit) => edit.action === "edit");
+  const totalQty = (entry.items || []).reduce((sum, item) => sum + Number(item.qty || 0), 0);
+  const frame = removed
+    ? "border-gray-200 bg-gray-50"
+    : editing
+      ? "border-amber-300 bg-amber-50/40 ring-2 ring-amber-100"
+      : "border-gray-200 bg-white hover:border-amber-200";
+
+  return (
+    <li className={`rounded-xl border p-4 transition ${frame}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`rounded-md px-2 py-0.5 font-mono text-xs font-semibold ${removed ? "bg-gray-200 text-gray-500 line-through" : "bg-amber-100 text-amber-800"}`}>
+              {entry.batchNumber || "Baking batch"}
+            </span>
+            {removed && <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700">Removed</span>}
+            {!removed && corrected && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-700">Corrected</span>}
+          </div>
+          <p className="mt-1.5 flex items-center gap-1 text-xs text-gray-500">
+            <Clock className="h-3.5 w-3.5" /> {time(entry.createdAt)} · {entry.recordedBy?.name || "Staff"}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-start gap-2">
+          <div className="text-right">
+            <p className={`text-sm font-bold ${removed ? "text-gray-400 line-through" : "text-gray-900"}`}>{formatCurrency(entry.totalCost || 0)}</p>
+            <p className="text-xs text-gray-500">
+              {qty(totalQty)} {totalQty === 1 ? "item" : "items"}
+            </p>
+          </div>
+          {canEdit && !removed && !editing && (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="inline-flex items-center gap-1 rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-gray-700 hover:border-amber-400 hover:text-amber-700"
+            >
+              <Pencil className="h-3.5 w-3.5" /> Edit
+            </button>
+          )}
+        </div>
+      </div>
+
+      {editing ? (
+        children
+      ) : (
+        <>
+          <ul className="mt-3 divide-y divide-gray-100 rounded-lg border border-gray-100">
+            {(entry.items || []).map((item) => (
+              <li key={String(item.productId)} className={`flex items-center justify-between gap-3 px-3 py-2 text-sm ${removed ? "text-gray-400 line-through" : ""}`}>
+                <span className="min-w-0 text-gray-800">{item.name}</span>
+                <span className="flex shrink-0 items-baseline gap-3">
+                  <span className="font-semibold">{qty(item.qty)}</span>
+                  <span className="w-24 text-right text-xs text-gray-500">{formatCurrency(Number(item.qty || 0) * Number(item.unitCost || 0))}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          {entry.notes && (
+            <p className="mt-2 flex gap-1.5 text-xs text-gray-600">
+              <StickyNote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gray-400" /> {entry.notes}
+            </p>
+          )}
+          <EditHistory edits={entry.edits} />
+        </>
+      )}
+    </li>
+  );
+}
+
+/** Admin's corrections to a baking batch, shown inside its card. */
+function BatchEditor({ entry, draft, setDraft, pickerProps, saving, onCancel, onSave, onRemove }) {
+  const setLines = (updater) =>
+    setDraft((current) => ({ ...current, lines: typeof updater === "function" ? updater(current.lines) : updater }));
+  const savedCost = new Map((entry.items || []).map((item) => [String(item.productId), Number(item.unitCost || 0)]));
+  const newItems = linesToItems(draft.lines);
+  const changes = describeChanges(entry.items, newItems);
+  const newTotal = newItems.reduce(
+    (sum, item) =>
+      sum + item.qty * (savedCost.has(item.productId) ? savedCost.get(item.productId) : Number(draft.lines.find((line) => line.product?._id === item.productId)?.product?.costPrice || 0)),
+    0
+  );
+
+  return (
+    <div className="mt-3 space-y-3">
+      <LineEditor lines={draft.lines} setLines={setLines} showValue {...pickerProps} />
+      <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm">
+        <span className="text-gray-600">Batch value at cost</span>
+        <span>
+          <span className="mr-2 text-xs text-gray-400 line-through">{formatCurrency(entry.totalCost || 0)}</span>
+          <span className="font-bold text-gray-900">{formatCurrency(newTotal)}</span>
+        </span>
+      </div>
+      <input
+        value={draft.notes}
+        onChange={(event) => setDraft((current) => ({ ...current, notes: event.target.value }))}
+        placeholder="Notes (optional)"
+        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+      />
+      <label className="block text-sm font-medium text-gray-700">
+        What was the mistake? <span className="text-red-600">*</span>
+        <input
+          value={draft.reason}
+          onChange={(event) => setDraft((current) => ({ ...current, reason: event.target.value }))}
+          placeholder="e.g. Typed 100 instead of 10"
+          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-normal"
+        />
+      </label>
+      {changes.length > 0 ? (
+        <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+          <p className="mb-1 font-semibold">On save, stock changes by:</p>
+          <ul className="space-y-0.5">
+            {changes.map((change) => (
+              <li key={change.name} className="flex justify-between gap-3">
+                <span>{change.name} ({qty(change.before)} → {qty(change.after)})</span>
+                <span className={`font-semibold ${change.after > change.before ? "text-emerald-700" : "text-red-700"}`}>{signed(change.after - change.before)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="text-xs text-gray-500">No quantities changed yet. Stock only moves by the difference.</p>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3">
+        <button
+          type="button"
+          onClick={onRemove}
+          disabled={saving}
+          className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-semibold text-red-600 hover:bg-red-50"
+        >
+          <Ban className="h-4 w-4" /> Remove batch
+        </button>
+        <div className="flex gap-2">
+          <button type="button" onClick={onCancel} disabled={saving} className="btn-action-secondary">
+            Cancel
+          </button>
+          <button type="button" onClick={onSave} disabled={saving} className="btn-action-primary">
+            {saving ? "Saving…" : "Save changes"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function BakeryPage() {
   const { confirm, prompt, toast } = useDialog();
   const [dayKey, setDayKey] = useState(getTodayDateKey());
@@ -272,6 +494,7 @@ export default function BakeryPage() {
   const [bakingLines, setBakingLines] = useState([emptyLine()]);
   const [bakingNotes, setBakingNotes] = useState("");
   const [lossLines, setLossLines] = useState([emptyLossLine()]);
+  const [editDraft, setEditDraft] = useState(null); // { id, lines, notes, reason } while an admin edits a batch
   const requestIds = useRef({});
 
   const notify = useCallback(
@@ -365,6 +588,74 @@ export default function BakeryPage() {
     });
   };
 
+  const startEdit = (entry) => {
+    const listed = new Map(products.map((product) => [product._id, product]));
+    setEditDraft({
+      id: entry._id,
+      lines: entry.items.map((item) => {
+        const id = String(item.productId);
+        const product = listed.get(id) || { _id: id, name: item.name, barcode: "", quantity: 0, category: "", onTill: true };
+        // Bread already on the batch keeps the cost it was saved with.
+        return { key: newRequestId(), qty: String(item.qty), product: { ...product, name: item.name, costPrice: Number(item.unitCost || 0) } };
+      }),
+      notes: entry.notes || "",
+      reason: "",
+    });
+  };
+
+  const saveEdit = (entry) =>
+    run(async () => {
+      const draft = editDraft;
+      if (!draft?.reason.trim()) {
+        notify("error", "Say what the mistake was before saving.");
+        return;
+      }
+      const changes = describeChanges(entry.items, linesToItems(draft.lines));
+      const ok = await confirm({
+        title: `Save changes to ${entry.batchNumber}?`,
+        message: changes.length
+          ? `Stock changes now: ${changes.map((change) => `${change.name} ${signed(change.after - change.before)}`).join(", ")}.`
+          : "Only the notes change. Stock stays as it is.",
+        confirmLabel: "Save changes",
+      });
+      if (!ok) return;
+      await callApi("/api/bakery/production", {
+        method: "PUT",
+        body: JSON.stringify({
+          id: entry._id,
+          action: "edit",
+          items: draft.lines.filter((line) => line.product || line.qty).map((line) => ({ productId: line.product?._id || "", qty: Number(line.qty) })),
+          notes: draft.notes,
+          reason: draft.reason,
+          updatedAt: entry.updatedAt,
+        }),
+      });
+      setEditDraft(null);
+      notify("success", changes.length ? "Stock was moved by the difference." : "Notes updated.", `${entry.batchNumber} corrected`);
+    });
+
+  const removeBatch = (entry) =>
+    run(async () => {
+      const reason = await prompt({
+        title: `Remove ${entry.batchNumber}?`,
+        message: `Use this when the batch was entered by mistake, for example saved twice. Its bread comes back off stock (${entry.items
+          .map((item) => `${item.name} −${qty(item.qty)}`)
+          .join(", ")}). The record stays on the list, marked as removed.`,
+        placeholder: "Why is it being removed?",
+        defaultValue: editDraft?.reason || "",
+        confirmLabel: "Remove batch",
+        tone: "danger",
+        required: true,
+      });
+      if (reason === null || reason === undefined) return;
+      await callApi("/api/bakery/production", {
+        method: "PUT",
+        body: JSON.stringify({ id: entry._id, action: "void", reason, updatedAt: entry.updatedAt }),
+      });
+      setEditDraft(null);
+      notify("success", "Its bread was taken back off stock.", `${entry.batchNumber} removed`);
+    });
+
   const reportLoss = (event) => {
     event.preventDefault();
     run(async () => {
@@ -437,7 +728,11 @@ export default function BakeryPage() {
                 type="date"
                 value={dayKey}
                 max={getTodayDateKey()}
-                onChange={(event) => event.target.value && setDayKey(event.target.value)}
+                onChange={(event) => {
+                  if (!event.target.value) return;
+                  setDayKey(event.target.value);
+                  setEditDraft(null);
+                }}
                 className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
               />
             </label>
@@ -456,7 +751,7 @@ export default function BakeryPage() {
                 <SummaryCard
                   label="Baking batches"
                   value={formatNumber(totals.bakingBatches || 0)}
-                  hint={`${qty(totals.bakedQty)} baked`}
+                  hint={`${qty(totals.bakedQty)} baked${totals.removedBatches ? ` · ${totals.removedBatches} removed` : ""}`}
                   accent="border-amber-500"
                 />
                 <SummaryCard label="Baked value" value={formatCurrency(totals.bakedValue || 0)} hint="At cost price" accent="border-orange-500" />
@@ -584,22 +879,49 @@ export default function BakeryPage() {
                   </form>
 
                   <div className="content-card p-5">
-                    <h3 className="mb-3 font-semibold text-gray-900">Baking batches on {dayKey}</h3>
+                    <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+                      <div>
+                        <h3 className="font-semibold text-gray-900">Baking batches on {dayKey}</h3>
+                        <p className="text-xs text-gray-500">
+                          {totals.bakingBatches || 0} batch{totals.bakingBatches === 1 ? "" : "es"} · {qty(totals.bakedQty)} items ·{" "}
+                          {formatCurrency(totals.bakedValue || 0)} at cost
+                        </p>
+                      </div>
+                      {!data?.canEditBatches && (data?.production || []).length > 0 && (
+                        <p className="text-xs text-gray-500">Spotted a mistake? Ask an admin to correct it.</p>
+                      )}
+                    </div>
                     {(data?.production || []).length === 0 ? (
-                      <p className="text-sm text-gray-500">No baking batches saved yet.</p>
+                      <div className="rounded-xl border border-dashed border-gray-200 p-6 text-center text-sm text-gray-500">
+                        No baking batches saved for this day yet.
+                      </div>
                     ) : (
-                      <ul className="divide-y divide-gray-100">
-                        {data.production.map((entry) => (
-                          <li key={entry._id} className="py-3 text-sm">
-                            <div className="flex flex-wrap items-baseline justify-between gap-2">
-                              <p className="font-semibold text-gray-900">{entry.batchNumber || "Baking batch"}</p>
-                              <p className="font-semibold text-gray-700">{formatCurrency(entry.totalCost || 0)}</p>
-                            </div>
-                            <p className="text-xs text-gray-500">{time(entry.createdAt)} · {entry.recordedBy?.name}</p>
-                            <p className="mt-1 text-gray-800">{entry.items.map((item) => `${qty(item.qty)} × ${item.name}`).join(", ")}</p>
-                            {entry.notes && <p className="text-xs text-gray-500">{entry.notes}</p>}
-                          </li>
-                        ))}
+                      <ul className="space-y-3">
+                        {data.production.map((entry) => {
+                          const editing = editDraft?.id === entry._id;
+                          return (
+                            <BakingBatchCard
+                              key={entry._id}
+                              entry={entry}
+                              canEdit={Boolean(data.canEditBatches) && !editDraft}
+                              editing={editing}
+                              onEdit={() => startEdit(entry)}
+                            >
+                              {editing && (
+                                <BatchEditor
+                                  entry={entry}
+                                  draft={editDraft}
+                                  setDraft={setEditDraft}
+                                  pickerProps={lineEditorProps}
+                                  saving={saving}
+                                  onCancel={() => setEditDraft(null)}
+                                  onSave={() => saveEdit(entry)}
+                                  onRemove={() => removeBatch(entry)}
+                                />
+                              )}
+                            </BakingBatchCard>
+                          );
+                        })}
                       </ul>
                     )}
                   </div>
