@@ -1,5 +1,8 @@
 import { mongooseConnect } from '../../../lib/mongodb';
 import EndOfDayReport from '../../../models/EndOfDayReport';
+// So populate("staffId"/"tillId") works when this route runs on its own (Vercel).
+import '../../../models/Staff';
+import '../../../models/Till';
 import { buildLocationCache, resolveLocationName } from '../../../lib/serverLocationHelper';
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
 import { normalizeEndOfDayReport } from "@/lib/end-of-day-report-normalize";

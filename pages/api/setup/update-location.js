@@ -1,5 +1,10 @@
 import { connectToDatabase } from "../../../lib/mongodb";
 import Store from "../../../models/Store";
+// Loaded so the save can fill in each location's tenders and categories. On Vercel
+// this route runs on its own, so without these imports Mongoose doesn't know the
+// models and the save fails with "Schema hasn't been registered for model Tender".
+import "@/models/Tender";
+import "@/models/Category";
 import { ObjectId } from "mongodb";
 import { authMiddleware, isAdmin, isStaff } from "@/lib/auth-middleware";
 import { renameLocationReferences } from "@/lib/locationRename";

@@ -1,6 +1,7 @@
 import { mongooseConnect } from "@/lib/mongodb";
 import mongoose from "mongoose";
 import PurchaseOrder from "@/models/PurchaseOrder";
+import "@/models/Vendor"; // so populate("vendor") works when this route runs on its own (Vercel)
 import StockMovement from "@/models/StockMovement";
 import Product from "@/models/Product";
 import { deriveChildQty } from "@/lib/syncPackQty";

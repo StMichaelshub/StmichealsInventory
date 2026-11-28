@@ -3,6 +3,7 @@ import EndOfDayReport from "@/models/EndOfDayReport";
 import Transaction from "@/models/Transactions";
 import Store from "@/models/Store";
 import Till from "@/models/Till";
+import "@/models/Staff"; // so populate("staffId"/"closedBy") works when this route runs on its own (Vercel)
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
 
 function startOfToday() {
