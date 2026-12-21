@@ -5,6 +5,7 @@ import Nav from "@/components/Nav";
 import NavBar from "@/components/NavBar";
 import Loader from "@/components/Loader";
 import AccessDeniedState from "@/components/AccessDeniedState";
+import { HOTEL_PAGES } from "@/lib/hotelPages";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -28,7 +29,7 @@ const ROUTE_PERMISSIONS = {
   "/manage/promotions-management": "manage.customer-promotions",
   "/manage/promotions": "manage.promotions",
   "/manage/orders": "manage.orders",
-  "/manage/hotel-reservations": "manage.orders",
+
   "/manage/customers": "manage.customers",
   "/manage/campaigns": "manage.campaigns",
   "/manage": "manage",
@@ -40,6 +41,7 @@ const ROUTE_PERMISSIONS = {
   "/stock/expiration-report": "stock.expiration-report",
   "/stock": "stock",
   "/bakery": "bakery",
+  ...Object.fromEntries(HOTEL_PAGES.map((page) => [page.href, page.permissions])),
   "/reporting/sales-report": "reporting.sales-report",
   "/reporting/end-of-day-report": "reporting.eod",
   "/reporting/transaction-report": ["reporting.transaction-report", "reporting.transactions"],

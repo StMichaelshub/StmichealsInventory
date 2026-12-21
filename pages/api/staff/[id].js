@@ -102,13 +102,21 @@ export default async function handler(req, res) {
     }
   } else if (req.method === "PATCH") {
     try {
-      const { showOnPos } = req.body;
-      if (typeof showOnPos !== "boolean") {
-        return res.status(400).json({ error: "showOnPos must be a boolean." });
+      // Switches on the staff list: shown on the till's login screen, and/or a bakery sales person
+      const changes = {};
+      for (const field of ["showOnPos", "bakerySales"]) {
+        if (req.body?.[field] === undefined) continue;
+        if (typeof req.body[field] !== "boolean") {
+          return res.status(400).json({ error: `${field} must be true or false.` });
+        }
+        changes[field] = req.body[field];
+      }
+      if (!Object.keys(changes).length) {
+        return res.status(400).json({ error: "Nothing to change." });
       }
       const updated = await Staff.findByIdAndUpdate(
         id,
-        { showOnPos },
+        { $set: changes },
         { new: true, select: "-password" }
       );
       if (!updated) {

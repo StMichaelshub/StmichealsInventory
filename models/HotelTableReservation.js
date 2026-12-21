@@ -11,9 +11,10 @@ const HotelTableReservationSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    // The website always asks for one; a booking taken by phone or at the desk may have none
     email: {
       type: String,
-      required: true,
+      default: "",
       trim: true,
       lowercase: true,
     },

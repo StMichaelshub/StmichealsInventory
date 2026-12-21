@@ -258,6 +258,14 @@ export default function StaffPage() {
     } catch (err) { setMessage(err.response?.data?.error || "Error updating POS visibility"); }
   };
 
+  // Bakery sales person: can be given bakery batches at the Warehouse till, even when hidden from the till's login
+  const toggleBakerySales = async (id, currentValue) => {
+    try {
+      await apiClient.patch(`/api/staff/${id}`, { bakerySales: !currentValue });
+      setStaffList((prev) => prev.map((s) => s._id === id ? { ...s, bakerySales: !currentValue } : s));
+    } catch (err) { setMessage(err.response?.data?.error || "Error updating bakery sales"); }
+  };
+
   const handleDelete = async (id) => {
     const shouldDelete = await showConfirmDialog({
       title: "Delete staff member?",
@@ -352,6 +360,7 @@ export default function StaffPage() {
                         <th className="text-left px-4 py-3 font-semibold">Location</th>
                         <th className="text-left px-4 py-3 font-semibold">Role</th>
                         <th className="text-center px-4 py-3 font-semibold">POS</th>
+                        <th className="text-center px-4 py-3 font-semibold" title="Takes bakery batches out (picked at the Warehouse till's BAKERY tab)">Bakery</th>
                         <th className="text-left px-4 py-3 font-semibold">Status</th>
                         <th className="text-left px-4 py-3 font-semibold">Onboarding</th>
                         <th className="text-right px-4 py-3 font-semibold">Actions</th>
@@ -362,7 +371,7 @@ export default function StaffPage() {
                     <React.Fragment key={staff._id}>
                     <tr className="border-b border-gray-100 hover:bg-gray-50">
                       {editingId === staff._id ? (
-                        <td colSpan={7} className="px-4 py-4">
+                        <td colSpan={8} className="px-4 py-4">
                         <div className="space-y-3 max-w-xl">
                           <div className="flex items-center gap-3">
                             <div onClick={() => editPhotoRef.current?.click()} className="w-14 h-14 rounded-full border-2 border-dashed border-gray-300 flex items-center justify-center cursor-pointer hover:border-blue-400 transition overflow-hidden shrink-0">
@@ -427,6 +436,16 @@ export default function StaffPage() {
                             <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${staff.showOnPos !== false ? "translate-x-4.5" : "translate-x-0.5"}`} />
                           </button>
                         </td>
+                        <td className="px-4 py-3 text-center">
+                          <button
+                            onClick={() => toggleBakerySales(staff._id, staff.bakerySales === true)}
+                            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${staff.bakerySales === true ? "bg-amber-500" : "bg-gray-300"}`}
+                            title={staff.bakerySales === true ? "Bakery sales person: can take bakery batches out" : "Not a bakery sales person"}
+                            aria-label={`Bakery sales person: ${staff.bakerySales === true ? "on" : "off"}`}
+                          >
+                            <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${staff.bakerySales === true ? "translate-x-4.5" : "translate-x-0.5"}`} />
+                          </button>
+                        </td>
                         <td className="px-4 py-3">
                           {staff.onboardingComplete ? (
                             <span className="text-xs px-2 py-1 rounded-full bg-green-100 text-green-700 inline-flex items-center gap-1"><CheckCircle size={10} /> Onboarded</span>
@@ -467,7 +486,7 @@ export default function StaffPage() {
                     </tr>
                     {expandedProfile === staff._id && staff.onboardingComplete && (
                       <tr>
-                        <td colSpan={7} className="px-4 pb-4">
+                        <td colSpan={8} className="px-4 pb-4">
                           <div className="bg-gray-50 rounded-lg p-3 text-xs space-y-3">
                             {staff.onboardingData && (
                               <div>

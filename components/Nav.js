@@ -13,12 +13,14 @@ import {
   faTimes,
   faBook,
   faBreadSlice,
+  faHotel,
 } from "@fortawesome/free-solid-svg-icons";
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import Loader from "@/components/Loader";
 import { useAuth } from "@/lib/useAuth";
+import { HOTEL_PAGES } from "@/lib/hotelPages";
 
 export default function Sidebar() {
   const [openMenu, setOpenMenu] = useState(null);
@@ -43,6 +45,11 @@ export default function Sidebar() {
     return permKeys.some((key) => hasPermission(key));
   };
   const canAccessTransactionReport = canAccessAny(["reporting.transaction-report", "reporting.transactions"]);
+  const hotelPages = HOTEL_PAGES.filter((page) => canAccessAny(page.permissions));
+  // Adding or editing a product opened from Hotel Products is still part of the Hotel
+  const isProductPage = pathname.startsWith("/products");
+  const onHotel = pathname.startsWith("/hotel") || (isProductPage && router.query.list === "hotel");
+  const onManage = !onHotel && (pathname.startsWith("/manage") || isProductPage);
 
   // Detect mobile view
   useEffect(() => {
@@ -103,7 +110,7 @@ export default function Sidebar() {
     if (pathname.startsWith("/setup")) {
       setOpenMenu("setup");
       setOpenSubMenu(null);
-    } else if (pathname.startsWith("/manage") || pathname.startsWith("/products")) {
+    } else if (onManage) {
       setOpenMenu("manage");
       // Auto-open staff sub-menu if on a staff page
       if (pathname.startsWith("/manage/staff")) {
@@ -115,6 +122,9 @@ export default function Sidebar() {
       }
     } else if (pathname.startsWith("/stock")) {
       setOpenMenu("stock");
+      setOpenSubMenu(null);
+    } else if (onHotel) {
+      setOpenMenu("hotel");
       setOpenSubMenu(null);
     } else if (pathname.startsWith("/reporting")) {
       setOpenMenu("reporting");
@@ -137,7 +147,7 @@ export default function Sidebar() {
       setOpenMenu("support");
       setOpenSubMenu(null);
     }
-  }, [pathname, isMobile]);
+  }, [pathname, isMobile, onManage, onHotel]);
 
   useEffect(() => {
     const handleStart = () => setLoading(true);
@@ -159,9 +169,9 @@ export default function Sidebar() {
   }, [router]);
 
   const baseLink =
-    "px-2 py-4 text-gray-600 transition-all duration-300 hover:bg-blue-50 hover:text-blue-600 flex items-center justify-center flex-col text-xs cursor-pointer border-l-4 border-transparent hidden md:flex";
+    "relative px-2 py-2.5 text-gray-600 transition-all duration-300 hover:bg-blue-50 hover:text-blue-600 flex items-center justify-center flex-col text-xs cursor-pointer border-l-4 border-transparent hidden md:flex";
   const activeLinkStyle = { background: `linear-gradient(to right, var(--sidebar-active-from, #2563eb), var(--sidebar-active-to, #1d4ed8))`, borderLeftColor: `var(--sidebar-active-to, #1d4ed8)` };
-  const activeLink = `px-2 py-4 text-white nav-active-gradient flex items-center justify-center flex-col text-xs cursor-pointer font-semibold border-l-4 transition-all duration-300 hidden md:flex shadow-md`;
+  const activeLink = `relative px-2 py-2.5 text-white nav-active-gradient flex items-center justify-center flex-col text-xs cursor-pointer font-semibold border-l-4 transition-all duration-300 hidden md:flex shadow-md`;
 
   const mobileBaseLink = "px-3 py-3 text-gray-700 transition-all duration-300 hover:bg-blue-50 hover:text-blue-600 border-l-4 border-transparent flex items-center gap-3 text-sm";
   const mobileActiveLinkStyle = { background: `linear-gradient(to right, var(--sidebar-active-from, #2563eb), var(--sidebar-active-to, #1d4ed8))`, borderLeftColor: `var(--sidebar-active-to, #1d4ed8)` };
@@ -184,7 +194,7 @@ export default function Sidebar() {
       return true;
     }
     // Product form/edit pages should highlight "Product List"
-    if (href === "/manage/products" && pathname.startsWith("/products")) return true;
+    if (href === (onHotel ? "/hotel/products" : "/manage/products") && isProductPage) return true;
     return false;
   };
 
@@ -253,8 +263,9 @@ export default function Sidebar() {
         ref={sidebarRef}
         className="fixed top-12 md:top-16 left-0 w-20 h-screen bg-gradient-to-b from-gray-50 to-gray-100 border-r border-gray-200 z-10 shadow-lg hidden md:block overflow-visible"
       >
-        <nav className="mt-6 h-full overflow-visible">
-          <ul className="space-y-1">
+        {/* Scrolls on short screens; the fly-out menus are fixed, so it doesn't clip them */}
+        <nav className="h-[calc(100vh-4rem)] overflow-y-auto pb-2 pt-2 [scrollbar-width:thin]">
+          <ul className="space-y-0.5">
             {canAccess("dashboard") && renderMenuItem("/", faHome, "Home")}
             {/* Setup Menu with Submenu */}
             {canAccessAny(["setup", "setup.company", "setup.hero-promo", "setup.receipts", "setup.pos-tenders", "setup.location-items", "setup.assets", "setup.users", "setup.color-theme"]) && (
@@ -269,7 +280,7 @@ export default function Sidebar() {
                 <span className="text-xs">Setup</span>
                 <FontAwesomeIcon
                   icon={faChevronRight}
-                  className={`w-3 h-3 mt-1 transition-transform duration-300 ${
+                  className={`absolute right-1.5 top-4 !w-2 !h-2.5 transition-transform duration-300 ${
                     openMenu === "setup" ? "rotate-90" : ""
                   }`}
                 />
@@ -314,7 +325,7 @@ export default function Sidebar() {
             {/* Manage */}
             {canAccessAny(["manage", "manage.products", "manage.archived", "manage.categories", "manage.promotions", "manage.customer-promotions", "manage.orders", "manage.customers", "manage.campaigns", "manage.staff", "manage.staff-roles", "manage.vendors", "manage.purchase-orders"]) && (
             <li
-              className={`${(pathname.startsWith("/manage") || pathname.startsWith("/products")) ? activeLink : baseLink} relative`}
+              className={`${onManage ? activeLink : baseLink} relative`}
             >
               <div
                 className="flex flex-col items-center justify-center cursor-pointer"
@@ -324,7 +335,7 @@ export default function Sidebar() {
                 <span className="text-xs">Manage</span>
                 <FontAwesomeIcon
                   icon={faChevronRight}
-                  className={`w-3 h-3 mt-1 transition-transform duration-300 ${
+                  className={`absolute right-1.5 top-4 !w-2 !h-2.5 transition-transform duration-300 ${
                     openMenu === "manage" ? "rotate-90" : ""
                   }`}
                 />
@@ -347,7 +358,7 @@ export default function Sidebar() {
                   { href: "/manage/promotions", label: "Product Promotions" },
                   { href: "/manage/promotions-management", label: "Campaign Promotions ", indent: false },
                   { href: "/manage/orders", label: "Orders" },
-                  { href: "/manage/hotel-reservations", label: "Hotel Reservations" },
+
                   { href: "/manage/customers", label: "Customers", indent: false },
                 ].filter(item => {
                   const permMap = {
@@ -357,7 +368,7 @@ export default function Sidebar() {
                     "/manage/promotions": "manage.promotions",
                     "/manage/promotions-management": "manage.customer-promotions",
                     "/manage/orders": "manage.orders",
-                    "/manage/hotel-reservations": "manage.orders",
+
                     "/manage/customers": "manage.customers",
                   };
                   return canAccess(permMap[item.href] || "manage");
@@ -435,7 +446,7 @@ export default function Sidebar() {
                 <span className="text-xs">Stock</span>
                 <FontAwesomeIcon
                   icon={faChevronRight}
-                  className={`w-3 h-3 mt-1 transition-transform duration-300 ${
+                  className={`absolute right-1.5 top-4 !w-2 !h-2.5 transition-transform duration-300 ${
                     openMenu === "stock" ? "rotate-90" : ""
                   }`}
                 />
@@ -473,6 +484,39 @@ export default function Sidebar() {
             </li>
             )}
 
+            {/* Hotel, with Bakery just below it, under Stock */}
+            {hotelPages.length > 0 && (
+            <li className={`${onHotel ? activeLink : baseLink} relative`}>
+              <div
+                className="flex flex-col items-center justify-center cursor-pointer"
+                onClick={() => toggleMenu("hotel")}
+              >
+                <FontAwesomeIcon icon={faHotel} className="w-6 h-6" />
+                <span className="text-xs">Hotel</span>
+                <FontAwesomeIcon
+                  icon={faChevronRight}
+                  className={`absolute right-1.5 top-4 !w-2 !h-2.5 transition-transform duration-300 ${
+                    openMenu === "hotel" ? "rotate-90" : ""
+                  }`}
+                />
+              </div>
+              <ul
+                className={`fixed top-12 md:top-16 left-20 w-56 h-[calc(100vh-3rem)] md:h-[calc(100vh-4rem)] bg-white border-r border-gray-200 overflow-y-auto shadow-2xl transition-all duration-300 ease-in-out z-40 ${
+                  openMenu === "hotel"
+                    ? "translate-x-0 opacity-100 visible"
+                    : "translate-x-4 opacity-0 invisible"
+                }`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-4 py-3 border-b border-gray-200 sticky top-0 bg-white">
+                  <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Hotel</p>
+                </div>
+                {renderSubMenu(hotelPages)}
+              </ul>
+            </li>
+            )}
+            {canAccess("bakery") && renderMenuItem("/bakery", faBreadSlice, "Bakery")}
+
             {canAccessAny(["reporting", "reporting.sales-report", "reporting.eod", "reporting.transaction-report", "reporting.transactions", "reporting.time-intervals", "reporting.time-comparisons", "reporting.sales-by-product", "reporting.employees", "reporting.locations", "reporting.categories"]) && (
             <li
               className={`${
@@ -487,7 +531,7 @@ export default function Sidebar() {
                 <span className="text-xs">Reporting</span>
                 <FontAwesomeIcon
                   icon={faChevronRight}
-                  className={`w-3 h-3 mt-1 transition-transform duration-300 ${
+                  className={`absolute right-1.5 top-4 !w-2 !h-2.5 transition-transform duration-300 ${
                     openMenu === "reporting" ? "rotate-90" : ""
                   }`}
                 />
@@ -574,7 +618,7 @@ export default function Sidebar() {
                 <span className="text-xs">Expenses</span>
                 <FontAwesomeIcon
                   icon={faChevronRight}
-                  className={`w-3 h-3 mt-1 transition-transform duration-300 ${
+                  className={`absolute right-1.5 top-4 !w-2 !h-2.5 transition-transform duration-300 ${
                     openMenu === "expenses" ? "rotate-90" : ""
                   }`}
                 />
@@ -626,7 +670,7 @@ export default function Sidebar() {
                 <span className="text-xs">Accounting</span>
                 <FontAwesomeIcon
                   icon={faChevronRight}
-                  className={`w-3 h-3 mt-1 transition-transform duration-300 ${
+                  className={`absolute right-1.5 top-4 !w-2 !h-2.5 transition-transform duration-300 ${
                     openMenu === "accounting" ? "rotate-90" : ""
                   }`}
                 />
@@ -659,7 +703,6 @@ export default function Sidebar() {
               </ul>
             </li>
             )}
-            {canAccess("bakery") && renderMenuItem("/bakery", faBreadSlice, "Bakery")}
             {canAccess("till") && (
             <li key="/till" className={baseLink}>
               <a href="https://sales-point-app.vercel.app" target="_blank" rel="noopener noreferrer">
@@ -792,7 +835,7 @@ export default function Sidebar() {
             <li>
               <button
                 onClick={() => toggleMenu("manage")}
-                className={`w-full ${(pathname.startsWith("/manage") || pathname.startsWith("/products")) ? mobileActiveLink : mobileBaseLink} justify-between`}
+                className={`w-full ${onManage ? mobileActiveLink : mobileBaseLink} justify-between`}
               >
                 <div className="flex items-center gap-3">
                   <FontAwesomeIcon icon={faList} className="w-5 h-5" />
@@ -986,6 +1029,46 @@ export default function Sidebar() {
                   )}
                 </ul>
               )}
+            </li>
+            )}
+
+            {/* Hotel */}
+            {hotelPages.length > 0 && (
+            <li>
+              <button
+                onClick={() => toggleMenu("hotel")}
+                className={`w-full ${onHotel ? mobileActiveLink : mobileBaseLink} justify-between`}
+              >
+                <div className="flex items-center gap-3">
+                  <FontAwesomeIcon icon={faHotel} className="w-5 h-5" />
+                  <span>Hotel</span>
+                </div>
+                <FontAwesomeIcon
+                  icon={faChevronRight}
+                  className={`w-4 h-4 transition-transform duration-300 ${openMenu === "hotel" ? "rotate-90" : ""}`}
+                />
+              </button>
+              {openMenu === "hotel" && (
+                <ul className="bg-gray-50 border-l-4 border-blue-600">
+                  {hotelPages.map((page) => (
+                  <li key={page.href} onClick={closeMenu}>
+                    <Link href={page.href} className={`block px-8 py-3 text-sm transition-all ${pathname === page.href ? "bg-blue-50 text-blue-700 font-semibold border-l-4 border-blue-600" : "text-gray-700 hover:bg-blue-50 hover:text-blue-600 border-l-4 border-transparent"}`}>
+                      {page.label}
+                    </Link>
+                  </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+            )}
+
+            {/* Bakery */}
+            {canAccess("bakery") && (
+            <li onClick={closeMenu}>
+              <Link href="/bakery" className={`block ${pathname === "/bakery" ? mobileActiveLink : mobileBaseLink}`}>
+                <FontAwesomeIcon icon={faBreadSlice} className="w-5 h-5" />
+                <span>Bakery</span>
+              </Link>
             </li>
             )}
 
@@ -1183,16 +1266,6 @@ export default function Sidebar() {
                   )}
                 </ul>
               )}
-            </li>
-            )}
-
-            {/* Bakery */}
-            {canAccess("bakery") && (
-            <li onClick={closeMenu}>
-              <Link href="/bakery" className={`block ${pathname === "/bakery" ? mobileActiveLink : mobileBaseLink}`}>
-                <FontAwesomeIcon icon={faBreadSlice} className="w-5 h-5" />
-                <span>Bakery</span>
-              </Link>
             </li>
             )}
 

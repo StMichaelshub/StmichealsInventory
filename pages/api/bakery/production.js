@@ -18,6 +18,8 @@
  *     record stays (marked removed) so the day can be traced.
  *   Every change is kept in the batch's `edits`. `updatedAt` is the version the
  *   admin was looking at; if someone changed the batch since, the change is refused.
+ *   Bread already sent out from the batch at the till (or lost from it) can't be taken
+ *   off it: a line can't go below that, and a batch with any of it can't be removed.
  */
 import mongoose from "mongoose";
 import { isAdmin } from "@/lib/auth-middleware";
@@ -26,11 +28,13 @@ import {
   NO_BAKERY_CATEGORY_MESSAGE,
   applyStockChanges,
   getActor,
+  getProductionUsage,
   getBakeryCategories,
   getBakeryLocation,
   loadProductLines,
   newRequestId,
   nextBatchNumber,
+  productionLineKey,
   putProductsOnTill,
   recordStockMovement,
   resolveDayKey,
@@ -47,6 +51,7 @@ const duplicateResponse = async (res, clientRequestId) => {
   return existing ? res.status(200).json({ success: true, duplicate: true, production: existing }) : null;
 };
 
+const qty = (value) => Number(value || 0).toLocaleString("en-NG", { maximumFractionDigits: 2 });
 const sumCost = (items) => toMoney(items.reduce((sum, item) => sum + Number(item.qty || 0) * Number(item.unitCost || 0), 0));
 
 export default async function handler(req, res) {
@@ -220,10 +225,11 @@ async function changeBatch(req, res) {
     totalAfter,
     stockMovementIds: [],
   };
+  // allocationVersion: a batch out at the till taking bread from this batch at the same moment conflicts
   const update =
     action === "void"
-      ? { $set: { status: "voided", voidedBy: actor, voidedAt: now, voidReason: reason }, $push: { edits: editEntry } }
-      : { $set: { items: newItems, totalCost: totalAfter, notes }, $push: { edits: editEntry } };
+      ? { $set: { status: "voided", voidedBy: actor, voidedAt: now, voidReason: reason }, $push: { edits: editEntry }, $inc: { allocationVersion: 1 } }
+      : { $set: { items: newItems, totalCost: totalAfter, notes }, $push: { edits: editEntry }, $inc: { allocationVersion: 1 } };
 
   const { updated, deriveIds, addedToTill } = await inTransaction(async (session) => {
     // Claim the batch at the version just read, so two admins can't both apply a change.
@@ -233,6 +239,28 @@ async function changeBatch(req, res) {
       { new: true, session }
     );
     if (!claimed) throw new BakeryError(409, "Someone changed this baking batch at the same moment. Refresh and try again.");
+
+    // Bread that has gone out at the till (or was lost) stays on the batch.
+    const usage = await getProductionUsage([batch._id], { session });
+    const problems = [];
+    for (const productId of new Set([...oldQty.keys(), ...newQty.keys()])) {
+      const used = usage.get(productionLineKey(batch._id, productId));
+      if (!used) continue;
+      const taken = toQty(used.sentOut + used.lostPending + used.lostApproved);
+      if (action === "void") {
+        if (taken > 0) problems.push(`${names.get(productId)} (${qty(used.sentOut)} sent out${used.lostPending + used.lostApproved ? `, ${qty(used.lostPending + used.lostApproved)} lost` : ""})`);
+      } else if ((newQty.get(productId) || 0) < used.used) {
+        problems.push(`${names.get(productId)} can't go below ${qty(used.used)}: that much is out with staff, sold or lost`);
+      }
+    }
+    if (problems.length) {
+      throw new BakeryError(
+        409,
+        action === "void"
+          ? `This batch can't be removed: its bread has already gone out at the till: ${problems.join("; ")}. Correct the quantities instead, or cancel those batch-outs at the till first.`
+          : `${problems.join("; ")}.`
+      );
+    }
 
     const stock = changes.length
       ? await applyStockChanges(changes.map((change) => ({ productId: change.productId, units: change.difference })), { session })

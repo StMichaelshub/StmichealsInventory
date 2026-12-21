@@ -2,9 +2,11 @@
  * Bakery losses (damaged, stale or burnt bread).
  *
  * POST /api/bakery/losses
- *   { dayKey, items: [{ productId, qty, reason, notes }], clientRequestId }
+ *   { dayKey, items: [{ productId, qty, reason, notes, productionId? }], clientRequestId }
  *   Records Warehouse bakery losses (Pastry products only) as "pending".
- *   Stock does NOT change yet.
+ *   Stock does NOT change yet. With productionId the loss is from that baking batch:
+ *   it can't be more than what is left of it, and it counts against it straight away
+ *   (until rejected), so the till can't send that bread out too.
  *
  * PUT /api/bakery/losses   (admins only)
  *   { id, action: "approve" | "reject", note }
@@ -13,7 +15,7 @@
  */
 import mongoose from "mongoose";
 import { isAdmin } from "@/lib/auth-middleware";
-import { BAKERY_LOSS_REASONS, BakeryLoss } from "@/models/Bakery";
+import { BAKERY_LOSS_REASONS, BakeryLoss, BakeryProduction } from "@/models/Bakery";
 import {
   NO_BAKERY_CATEGORY_MESSAGE,
   applyStockChanges,
@@ -21,12 +23,15 @@ import {
   getActor,
   getBakeryCategories,
   getBakeryLocation,
+  getProductionUsage,
   loadProductLines,
   newRequestId,
+  productionLineKey,
   recordStockMovement,
   resolveDayKey,
   syncDerivedQuantities,
   toMoney,
+  toQty,
 } from "@/lib/bakery";
 import { BakeryError, inTransaction, prepareBakeryWrite, sendBakeryError } from "@/lib/bakeryRoute";
 
@@ -63,7 +68,9 @@ async function recordLosses(req, res) {
     if (error) throw new BakeryError(400, error);
     const [item] = items;
     const reason = BAKERY_LOSS_REASONS.includes(line.reason) ? line.reason : "Other";
+    const productionId = mongoose.Types.ObjectId.isValid(String(line.productionId || "")) ? new mongoose.Types.ObjectId(String(line.productionId)) : null;
     records.push({
+      productionId,
       dayKey,
       locationId: location._id,
       locationName: location.name,
@@ -87,7 +94,34 @@ async function recordLosses(req, res) {
     : new Set();
   const toSave = records.filter((record) => !record.clientRequestId || !alreadySaved.has(record.clientRequestId));
 
-  if (toSave.length) {
+  const fromBatches = toSave.filter((record) => record.productionId);
+  if (fromBatches.length) {
+    // Losses from a baking batch: checked against what is left of it, in one transaction with
+    // anything else taking bread from it (see allocationVersion in models/Bakery.js).
+    await inTransaction(async (session) => {
+      const productionIds = [...new Set(fromBatches.map((record) => String(record.productionId)))];
+      const productions = await BakeryProduction.find({ _id: { $in: productionIds } }).session(session).lean();
+      const byId = new Map(productions.map((production) => [String(production._id), production]));
+      await BakeryProduction.updateMany({ _id: { $in: productionIds } }, { $inc: { allocationVersion: 1 } }, { session });
+      const usage = await getProductionUsage(productionIds, { session });
+      const asked = new Map();
+      for (const record of fromBatches) {
+        const production = byId.get(String(record.productionId));
+        const line = production?.items?.find((item) => String(item.productId) === String(record.productId));
+        if (!production || production.status === "voided" || !line) {
+          throw new BakeryError(400, `${record.name} isn't on that baking batch. Pick the batch again.`);
+        }
+        record.productionNumber = production.batchNumber;
+        const key = productionLineKey(production._id, record.productId);
+        asked.set(key, toQty((asked.get(key) || 0) + record.qty));
+        const left = toQty(Number(line.qty || 0) - (usage.get(key)?.used || 0));
+        if (asked.get(key) > left) {
+          throw new BakeryError(409, `Only ${left} ${record.name} ${left === 1 ? "is" : "are"} left of ${production.batchNumber}.`);
+        }
+      }
+      await BakeryLoss.insertMany(toSave, { session });
+    });
+  } else if (toSave.length) {
     try {
       await BakeryLoss.insertMany(toSave, { ordered: false });
     } catch (error) {

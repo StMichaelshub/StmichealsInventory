@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/useAuth";
 import { getTransactionFetchWindow, toTransactionRangeQuery } from "@/lib/dateFilter";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { aggregateProductSales } from "@/lib/product-sales-report";
+import BusinessReports from "@/components/dashboard/BusinessReports";
 import {
   ArrowRight,
   ChevronDown,
@@ -966,6 +967,13 @@ export default function Home() {
                 );
               })()}
             </section>
+
+            <BusinessReports
+              period={selectedPeriod}
+              customRange={customDateRange}
+              location={selectedLocation}
+              refreshKey={lastRefresh?.getTime() || ""}
+            />
 
             <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <TopProductsTable

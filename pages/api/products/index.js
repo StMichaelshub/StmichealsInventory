@@ -17,6 +17,10 @@ const ROOM_STATUS_AVAILABLE = "available";
 const ROOM_STATUS_RESERVED = "reserved";
 const ROOM_STATUS_OCCUPIED = "occupied";
 
+// Prices and stock must be current: the browser may keep a copy but asks every time whether it changed.
+// (It used to be allowed to show a copy up to five minutes old, even after pressing Refresh.)
+const ALWAYS_CHECK = "private, no-cache";
+
 let lastRoomSyncAt = 0;
 const ROOM_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 
@@ -321,7 +325,7 @@ export default async function handler(req, res) {
           .sort({ name: 1 })
           .lean();
         await deriveChildQuantities(products);
-        res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=300");
+        res.setHeader("Cache-Control", ALWAYS_CHECK);
         return res.json({ success: true, data: products });
       }
 
@@ -331,7 +335,7 @@ export default async function handler(req, res) {
           .select("name costPrice salePriceIncTax packType qtyPerPack barcode productType roomStatus")
           .sort({ name: 1 })
           .lean();
-        res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=300");
+        res.setHeader("Cache-Control", ALWAYS_CHECK);
         return res.json({ success: true, data: products });
       }
 
@@ -344,7 +348,8 @@ export default async function handler(req, res) {
       const [products, total] = await Promise.all([
         Product.find(filter)
           .select('+expiryDate')
-          .sort({ createdAt: -1 })
+          // The id settles products saved at the same moment, so none is missed between pages
+          .sort({ createdAt: -1, _id: -1 })
           .skip(skip)
           .limit(limit)
           .lean(),
@@ -357,12 +362,7 @@ export default async function handler(req, res) {
 
       await deriveChildQuantities(products);
 
-      // Don't cache search queries — results change per search term
-      if (search) {
-        res.setHeader("Cache-Control", "private, no-store");
-      } else {
-        res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
-      }
+      res.setHeader("Cache-Control", ALWAYS_CHECK);
       return res.json({ success: true, data: products, total });
     }
 

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/router";
 import Layout from "@/components/Layout";
 import Loader from "@/components/Loader";
+import BakeryReport from "@/components/bakery/BakeryReport";
 import { useDialog } from "@/components/DialogProvider";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { getTodayDateKey } from "@/lib/dateFilter";
@@ -26,8 +28,11 @@ const LOSS_REASONS = ["Damaged", "Stale / expired", "Burnt", "Other"];
 const TABS = [
   { key: "sheet", label: "Day record" },
   { key: "baking", label: "Baking batch" },
+  { key: "batches", label: "Batches out" },
   { key: "losses", label: "Losses" },
+  { key: "report", label: "Report" },
 ];
+const RECIPIENT_LABELS = { staff: "Sales person", wholesale: "Wholesale customer", driver: "Driver" };
 const MAX_OPTIONS = 60;
 
 const newRequestId = () =>
@@ -39,7 +44,7 @@ const qty = (value) => formatNumber(value || 0, { maximumFractionDigits: 2 });
 const time = (value) =>
   value ? new Date(value).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos" }) : "";
 const emptyLine = (product = null) => ({ key: newRequestId(), product, qty: "" });
-const emptyLossLine = () => ({ ...emptyLine(), reason: "Damaged", notes: "" });
+const emptyLossLine = () => ({ ...emptyLine(), reason: "Damaged", notes: "", productionId: "" });
 
 async function callApi(url, options = {}) {
   const response = await fetch(url, {
@@ -381,17 +386,52 @@ function BakingBatchCard({ entry, canEdit, editing, onEdit, children }) {
         children
       ) : (
         <>
-          <ul className="mt-3 divide-y divide-gray-100 rounded-lg border border-gray-100">
-            {(entry.items || []).map((item) => (
-              <li key={String(item.productId)} className={`flex items-center justify-between gap-3 px-3 py-2 text-sm ${removed ? "text-gray-400 line-through" : ""}`}>
-                <span className="min-w-0 text-gray-800">{item.name}</span>
-                <span className="flex shrink-0 items-baseline gap-3">
-                  <span className="font-semibold">{qty(item.qty)}</span>
-                  <span className="w-24 text-right text-xs text-gray-500">{formatCurrency(Number(item.qty || 0) * Number(item.unitCost || 0))}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
+          {removed || !entry.lines ? (
+            <ul className="mt-3 divide-y divide-gray-100 rounded-lg border border-gray-100">
+              {(entry.items || []).map((item) => (
+                <li key={String(item.productId)} className={`flex items-center justify-between gap-3 px-3 py-2 text-sm ${removed ? "text-gray-400 line-through" : ""}`}>
+                  <span className="min-w-0 text-gray-800">{item.name}</span>
+                  <span className="flex shrink-0 items-baseline gap-3">
+                    <span className="font-semibold">{qty(item.qty)}</span>
+                    <span className="w-24 text-right text-xs text-gray-500">{formatCurrency(Number(item.qty || 0) * Number(item.unitCost || 0))}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            // What happened to the bread so far: sent out at the till, sold, came back, lost, left to send
+            <div className="mt-3 overflow-x-auto rounded-lg border border-gray-100">
+              <table className="min-w-full text-sm tabular-nums">
+                <thead className="whitespace-nowrap bg-gray-50 text-left text-[11px] uppercase text-gray-400">
+                  <tr>
+                    <th className="px-3 py-1.5 font-semibold">Bread</th>
+                    <th className="px-2 py-1.5 text-right font-semibold">Baked</th>
+                    <th className="px-2 py-1.5 text-right font-semibold" title="Out with staff or customers now">Out</th>
+                    <th className="px-2 py-1.5 text-right font-semibold">Sold</th>
+                    <th className="px-2 py-1.5 text-right font-semibold">Back</th>
+                    <th className="px-2 py-1.5 text-right font-semibold">Lost</th>
+                    <th className="px-3 py-1.5 text-right font-semibold">Left</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {entry.lines.map((line) => (
+                    <tr key={line.productId}>
+                      <td className="min-w-[8rem] px-3 py-2">
+                        <span className="text-gray-800">{line.name}</span>
+                        <span className="block text-xs text-gray-400">{formatCurrency(line.baked * line.unitCost)}</span>
+                      </td>
+                      <td className="px-2 py-2 text-right font-semibold">{qty(line.baked)}</td>
+                      <td className="px-2 py-2 text-right text-amber-700">{line.stillOut ? qty(line.stillOut) : "—"}</td>
+                      <td className="px-2 py-2 text-right text-emerald-700">{line.sold ? qty(line.sold) : "—"}</td>
+                      <td className="px-2 py-2 text-right text-sky-700">{line.returned ? qty(line.returned) : "—"}</td>
+                      <td className="px-2 py-2 text-right text-red-600">{line.lost ? qty(line.lost) : "—"}</td>
+                      <td className="px-3 py-2 text-right font-semibold">{qty(line.left)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           {entry.notes && (
             <p className="mt-2 flex gap-1.5 text-xs text-gray-600">
               <StickyNote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gray-400" /> {entry.notes}
@@ -479,10 +519,87 @@ function BatchEditor({ entry, draft, setDraft, pickerProps, saving, onCancel, on
   );
 }
 
+const BATCH_STATUS = {
+  out: { label: "Still out", style: "bg-amber-100 text-amber-800" },
+  closed: { label: "Closed", style: "bg-emerald-100 text-emerald-800" },
+  cancelled: { label: "Cancelled", style: "bg-gray-200 text-gray-700" },
+};
+
+/** A batch sent out at the till (read-only here). */
+function BatchOutCard({ batch }) {
+  const status = BATCH_STATUS[batch.status] || BATCH_STATUS.out;
+  const cancelled = batch.status === "cancelled";
+  const open = batch.status === "out";
+  return (
+    <li className={`rounded-xl border p-4 ${cancelled ? "border-gray-200 bg-gray-50" : "border-gray-200 bg-white"}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="font-semibold text-gray-900">{batch.customerName}</p>
+            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-700">
+              {RECIPIENT_LABELS[batch.recipientType] || RECIPIENT_LABELS.driver}
+            </span>
+            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${status.style}`}>{status.label}</span>
+          </div>
+          <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-xs text-gray-500">
+            <span className="rounded-md bg-amber-100 px-1.5 py-0.5 font-mono font-semibold text-amber-800">{batch.batchNumber}</span>
+            <span>
+              Sent {time(batch.sentAt)} by {batch.sentBy?.name || "staff"}
+              {batch.closedAt ? ` · closed ${stamp(batch.closedAt)} by ${batch.closedBy?.name || "staff"}` : ""}
+              {batch.cancelledAt ? ` · cancelled ${stamp(batch.cancelledAt)} by ${batch.cancelledBy?.name || "staff"}` : ""}
+            </span>
+            {batch.customerPhone && <span>· {batch.customerPhone}</span>}
+          </p>
+        </div>
+        <div className="text-right">
+          {open || cancelled ? (
+            <p className={`text-sm font-bold ${cancelled ? "text-gray-400 line-through" : "text-gray-900"}`}>{formatCurrency(batch.valueOut || 0)}</p>
+          ) : (
+            <p className="text-sm font-bold text-emerald-700">{formatCurrency(batch.valueSold || 0)} sold</p>
+          )}
+          <p className="text-xs text-gray-500">{open ? "out at cost" : cancelled ? "all back in stock" : `of ${formatCurrency(batch.valueOut || 0)} out`}</p>
+        </div>
+      </div>
+      <ul className="mt-3 divide-y divide-gray-100 rounded-lg border border-gray-100">
+        {(batch.items || []).map((item) => {
+          const back = Number(item.qtyReturned || 0);
+          const sold = Number(item.qtyOut || 0) - back;
+          return (
+            <li key={`${item.productionId || ""}:${item.productId}`} className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm ${cancelled ? "text-gray-400" : ""}`}>
+              <span className="min-w-0 text-gray-800">
+                {item.name}
+                {item.productionNumber && <span className="ml-2 font-mono text-[11px] text-gray-400">from {item.productionNumber}</span>}
+              </span>
+              <span className="text-xs text-gray-500">
+                out <strong className="text-gray-800">{qty(item.qtyOut)}</strong>
+                {batch.status === "closed" && (
+                  <>
+                    {" "}· back <strong className="text-sky-700">{qty(back)}</strong> · sold <strong className="text-emerald-700">{qty(sold)}</strong>
+                  </>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {(batch.notes || batch.cancelReason) && (
+        <p className="mt-2 flex gap-1.5 text-xs text-gray-600">
+          <StickyNote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gray-400" /> {[batch.notes, batch.cancelReason].filter(Boolean).join(" · ")}
+        </p>
+      )}
+    </li>
+  );
+}
+
 export default function BakeryPage() {
   const { confirm, prompt, toast } = useDialog();
   const [dayKey, setDayKey] = useState(getTodayDateKey());
+  const router = useRouter();
   const [tab, setTab] = useState("sheet");
+  // The dashboard links straight to the report
+  useEffect(() => {
+    if (TABS.some((entry) => entry.key === router.query.tab)) setTab(router.query.tab);
+  }, [router.query.tab]);
   const [data, setData] = useState(null);
   const [products, setProducts] = useState([]);
   const [recentIds, setRecentIds] = useState([]);
@@ -659,9 +776,15 @@ export default function BakeryPage() {
   const reportLoss = (event) => {
     event.preventDefault();
     run(async () => {
+      const fromBatch = (line) =>
+        (data?.openProductions || []).some(
+          (entry) => entry._id === line.productionId && entry.lines.some((item) => item.productId === line.product?._id)
+        )
+          ? line.productionId
+          : undefined;
       const items = lossLines
         .filter((line) => line.product || line.qty)
-        .map((line) => ({ productId: line.product?._id || "", qty: Number(line.qty), reason: line.reason, notes: line.notes }));
+        .map((line) => ({ productId: line.product?._id || "", qty: Number(line.qty), reason: line.reason, notes: line.notes, productionId: fromBatch(line) }));
       const result = await callApi("/api/bakery/losses", {
         method: "POST",
         body: JSON.stringify({ dayKey, items, clientRequestId: requestIdFor("loss") }),
@@ -715,6 +838,7 @@ export default function BakeryPage() {
             </p>
           </div>
 
+          {tab !== "report" && (
           <div className="content-card mb-6 flex flex-col gap-3 p-4 sm:flex-row sm:items-end">
             <div className="flex-1 text-sm font-medium text-gray-700">
               Location
@@ -740,6 +864,7 @@ export default function BakeryPage() {
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
             </button>
           </div>
+          )}
 
           {loading && !data ? (
             <Loader />
@@ -747,7 +872,8 @@ export default function BakeryPage() {
             <div className="content-card p-6 text-gray-700">{loadError}</div>
           ) : (
             <>
-              <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+              {tab !== "report" && (
+              <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-5">
                 <SummaryCard
                   label="Baking batches"
                   value={formatNumber(totals.bakingBatches || 0)}
@@ -755,6 +881,18 @@ export default function BakeryPage() {
                   accent="border-amber-500"
                 />
                 <SummaryCard label="Baked value" value={formatCurrency(totals.bakedValue || 0)} hint="At cost price" accent="border-orange-500" />
+                <SummaryCard
+                  label="Batches out"
+                  value={formatCurrency(totals.batchValueSold || 0)}
+                  hint={
+                    totals.batchesOut
+                      ? `Sold so far · ${totals.batchesOut} still out (${formatCurrency(totals.batchValueStillOut || 0)})`
+                      : totals.batchCount
+                        ? `Sold in ${totals.batchCount} batch${totals.batchCount === 1 ? "" : "es"} at cost`
+                        : "None sent out"
+                  }
+                  accent="border-sky-500"
+                />
                 <SummaryCard
                   label={`Sold on ${locationName} till`}
                   value={qty(totals.soldHereQty)}
@@ -768,6 +906,7 @@ export default function BakeryPage() {
                   accent="border-red-500"
                 />
               </div>
+              )}
 
               <div className="mb-4 flex gap-2 overflow-x-auto">
                 {TABS.map((entry) => (
@@ -780,6 +919,9 @@ export default function BakeryPage() {
                     }`}
                   >
                     {entry.label}
+                    {entry.key === "batches" && totals.batchesOut > 0 && (
+                      <span className="ml-2 rounded-full bg-amber-200 px-2 py-0.5 text-xs text-amber-900">{totals.batchesOut} out</span>
+                    )}
                     {entry.key === "losses" && pendingCount > 0 && (
                       <span className="ml-2 rounded-full bg-red-500 px-2 py-0.5 text-xs text-white">{pendingCount}</span>
                     )}
@@ -799,6 +941,9 @@ export default function BakeryPage() {
                         <tr>
                           <th className="px-4 py-3">Product</th>
                           <th className="px-3 py-3 text-right">Baked</th>
+                          <th className="px-3 py-3 text-right">Sent out</th>
+                          <th className="px-3 py-3 text-right">Returned</th>
+                          <th className="px-3 py-3 text-right">Sold in batches</th>
                           <th className="px-3 py-3 text-right">Sold on {locationName} till</th>
                           <th className="px-3 py-3 text-right">Losses</th>
                           <th className="px-4 py-3 text-right">In stock now</th>
@@ -816,8 +961,15 @@ export default function BakeryPage() {
                               {row.bakingBatches > 0 && (
                                 <span className="block whitespace-nowrap text-xs text-gray-500">
                                   {row.bakingBatches} batch{row.bakingBatches === 1 ? "" : "es"}
+                                  {row.leftFromBaking > 0 ? ` · ${qty(row.leftFromBaking)} left to send` : ""}
                                 </span>
                               )}
+                            </td>
+                            <td className="px-3 py-3 text-right">{qty(row.sentOut)}</td>
+                            <td className="px-3 py-3 text-right text-sky-700">{qty(row.returned)}</td>
+                            <td className="px-3 py-3 text-right font-semibold text-emerald-700">
+                              {qty(row.soldInBatches)}
+                              {row.stillOut > 0 && <span className="block whitespace-nowrap text-xs font-normal text-amber-700">+{qty(row.stillOut)} still out</span>}
                             </td>
                             <td className="px-3 py-3 text-right font-semibold text-emerald-700">
                               {qty(row.soldHere)}
@@ -838,8 +990,10 @@ export default function BakeryPage() {
                     <p className="p-6 text-sm text-gray-500">Nothing recorded for this day yet. Start with the Baking batch tab.</p>
                   )}
                   <p className="border-t border-gray-100 p-4 text-xs text-gray-500">
-                    Baked bread goes straight into stock and is sold as units on the till. Every till sells from the same stock, so
-                    sales on other tills are shown too. Losses only come off stock once an admin approves them.
+                    Baked bread goes straight into stock and is sold as units on the till. Batches out go to bakery sales staff
+                    and wholesale customers at cost from the {locationName} till (BAKERY tab), only from these baking batches:
+                    they leave stock when sent, and what comes back goes back into stock. Every till sells from the same stock,
+                    so sales on other tills are shown too. Losses only come off stock once an admin approves them.
                   </p>
                 </div>
               )}
@@ -928,13 +1082,48 @@ export default function BakeryPage() {
                 </div>
               )}
 
+              {tab === "batches" && (
+                <div className="content-card p-5">
+                  <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+                    <div>
+                      <h3 className="font-semibold text-gray-900">Batches sent out on {dayKey}</h3>
+                      <p className="text-xs text-gray-500">
+                        {totals.batchCount || 0} batch{totals.batchCount === 1 ? "" : "es"} · {formatCurrency(totals.batchValueOut || 0)} out ·{" "}
+                        {formatCurrency(totals.batchValueSold || 0)} sold · {formatCurrency(totals.batchValueReturned || 0)} returned
+                        {totals.batchesOut ? ` · ${totals.batchesOut} still out` : ""}
+                        {(data?.batches || []).length > (totals.batchCount || 0)
+                          ? ` · ${(data?.batches || []).length - (totals.batchCount || 0)} cancelled`
+                          : ""}
+                      </p>
+                    </div>
+                    <p className="text-xs text-gray-500">Sent out and closed at the {locationName} till (BAKERY tab), from the baking batches.</p>
+                  </div>
+                  {(data?.batches || []).length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-gray-200 p-6 text-center text-sm text-gray-500">
+                      No batches sent out on this day.
+                    </div>
+                  ) : (
+                    <ul className="grid gap-3 xl:grid-cols-2">
+                      {data.batches.map((batch) => (
+                        <BatchOutCard key={batch._id} batch={batch} />
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {tab === "report" && <BakeryReport />}
+
               {tab === "losses" && (
                 <div className="grid gap-6 lg:grid-cols-2">
                   <form onSubmit={reportLoss} className="content-card space-y-4 p-5">
                     <h2 className="flex items-center gap-2 text-lg font-semibold text-gray-900">
                       <PackageMinus className="h-5 w-5 text-red-600" /> Report a loss
                     </h2>
-                    <p className="text-sm text-gray-500">Damaged, stale or burnt bread. An admin has to approve it before stock goes down.</p>
+                    <p className="text-sm text-gray-500">
+                      Damaged, stale or burnt bread. An admin has to approve it before stock goes down. Pick the baking batch it came
+                      from, so the till can&apos;t send that bread out too.
+                    </p>
                     <LineEditor
                       lines={lossLines}
                       setLines={(updater) =>
@@ -945,14 +1134,37 @@ export default function BakeryPage() {
                       }
                       showValue
                       {...lineEditorProps}
-                      extra={(line, update) => (
-                        <div className="grid gap-2 sm:grid-cols-[180px_minmax(0,1fr)]">
-                          <select value={line.reason} onChange={(event) => update({ reason: event.target.value })} className="rounded-lg border border-gray-300 px-3 py-2 text-sm">
-                            {LOSS_REASONS.map((reason) => <option key={reason} value={reason}>{reason}</option>)}
-                          </select>
-                          <input value={line.notes} onChange={(event) => update({ notes: event.target.value })} placeholder="What happened? (optional)" className="rounded-lg border border-gray-300 px-3 py-2 text-sm" />
-                        </div>
-                      )}
+                      extra={(line, update) => {
+                        // Baking batches of the last week that still have this bread
+                        const fromBatches = line.product
+                          ? (data?.openProductions || []).filter((entry) => entry.lines.some((item) => item.productId === line.product._id))
+                          : [];
+                        return (
+                          <div className="grid gap-2 sm:grid-cols-[180px_minmax(0,1fr)]">
+                            <select value={line.reason} onChange={(event) => update({ reason: event.target.value })} className="rounded-lg border border-gray-300 px-3 py-2 text-sm">
+                              {LOSS_REASONS.map((reason) => <option key={reason} value={reason}>{reason}</option>)}
+                            </select>
+                            <input value={line.notes} onChange={(event) => update({ notes: event.target.value })} placeholder="What happened? (optional)" className="rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                            {fromBatches.length > 0 && (
+                              <select
+                                value={fromBatches.some((entry) => entry._id === line.productionId) ? line.productionId : ""}
+                                onChange={(event) => update({ productionId: event.target.value })}
+                                className="rounded-lg border border-gray-300 px-3 py-2 text-sm sm:col-span-2"
+                              >
+                                <option value="">Not from a particular baking batch</option>
+                                {fromBatches.map((entry) => {
+                                  const left = entry.lines.find((item) => item.productId === line.product._id)?.left || 0;
+                                  return (
+                                    <option key={entry._id} value={entry._id}>
+                                      From {entry.batchNumber} ({entry.dayKey}) · {qty(left)} left
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            )}
+                          </div>
+                        );
+                      }}
                     />
                     <button type="submit" disabled={saving} className="btn-action-danger w-full">Send for approval</button>
                   </form>
@@ -972,7 +1184,7 @@ export default function BakeryPage() {
                               <div className="min-w-0">
                                 <p className="font-semibold text-gray-900">{qty(loss.qty)} × {loss.name} <span className="font-normal text-gray-500">({formatCurrency(loss.value)})</span></p>
                                 <p className="text-xs text-gray-500">
-                                  {loss.reason}{loss.notes ? ` · ${loss.notes}` : ""} · {loss.dayKey} · by {loss.recordedBy?.name}
+                                  {loss.reason}{loss.notes ? ` · ${loss.notes}` : ""}{loss.productionNumber ? ` · from ${loss.productionNumber}` : ""} · {loss.dayKey} · by {loss.recordedBy?.name}
                                 </p>
                               </div>
                               {data.canApprove && (
@@ -1002,7 +1214,7 @@ export default function BakeryPage() {
                               <div className="min-w-0">
                                 <p className="text-gray-900">{qty(loss.qty)} × {loss.name} · {formatCurrency(loss.value)}</p>
                                 <p className="text-xs text-gray-500">
-                                  {loss.reason} · by {loss.recordedBy?.name}
+                                  {loss.reason}{loss.productionNumber ? ` · from ${loss.productionNumber}` : ""} · by {loss.recordedBy?.name}
                                   {loss.reviewedBy?.name ? ` · ${loss.status} by ${loss.reviewedBy.name}` : ""}
                                   {loss.reviewNote ? ` · ${loss.reviewNote}` : ""}
                                 </p>

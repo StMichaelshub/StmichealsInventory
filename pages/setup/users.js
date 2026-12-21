@@ -28,7 +28,7 @@ const ALL_PERMISSIONS = [
     { key: "manage.promotions-management", label: "Campaign Promotions" },
     { key: "manage.customer-promotions", label: "Customer Promotions" },
     { key: "manage.orders", label: "Orders" },
-    { key: "manage.hotel-reservations", label: "Hotel Reservations" },
+
     { key: "manage.customers", label: "Customers" },
     { key: "manage.campaigns", label: "Campaigns" },
     { key: "manage.staff", label: "Staff" },
@@ -45,6 +45,13 @@ const ALL_PERMISSIONS = [
     { key: "stock.stock-history-levels", label: "Stock History Levels" },
   ]},
   { key: "bakery", label: "Bakery", description: "Baking batches and losses (an admin approves losses)" },
+  { key: "hotel", label: "Hotel", description: "Reservations, rooms, hotel products, guests and the hotel report", children: [
+    { key: "hotel.reservations", label: "Hotel Reservations" },
+    { key: "hotel.rooms", label: "Rooms" },
+    { key: "hotel.products", label: "Hotel Products" },
+    { key: "hotel.guests", label: "Guests" },
+    { key: "hotel.report", label: "Hotel Report" },
+  ]},
   { key: "reporting", label: "Reporting", description: "Sales reports, EOD reports, transactions", children: [
     { key: "reporting.sales-report", label: "Sales Report" },
     { key: "reporting.eod", label: "End of Day Reports" },
@@ -100,6 +107,13 @@ function getAllPermissionKeys() {
     if (p.children) p.children.forEach((c) => keys.push(c.key));
   });
   return keys;
+}
+
+// Hotel reservations used to be ticked under Manage. Show it under Hotel for users set up before that
+function withHotelSection(permissions) {
+  if (!permissions.includes("manage.hotel-reservations")) return permissions;
+  const moved = ["hotel", "hotel.reservations", "hotel.rooms", "hotel.guests"];
+  return [...new Set([...permissions.filter((key) => key !== "manage.hotel-reservations"), ...moved])];
 }
 
 function getDefaultPermissions(role) {
@@ -259,7 +273,7 @@ export default function UsersPage() {
       email: u.email,
       password: "",
       role: u.role,
-      permissions: u.permissions || [],
+      permissions: withHotelSection(u.permissions || []),
       isActive: u.isActive,
     });
     setShowPin(false);

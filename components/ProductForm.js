@@ -1,5 +1,6 @@
 import axios from "axios";
 import { useRouter } from "next/router";
+import { pickScopeLocation } from "@/lib/locationScope";
 import { useState, useEffect } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faTrash, faBarcode } from "@fortawesome/free-solid-svg-icons";
@@ -54,6 +55,9 @@ export default function ProductForm(props) {
   const returnRow = typeof router.query.returnRow === "string"
     ? Number(router.query.returnRow)
     : null;
+  // Opened from the Hotel's product list or the Warehouse's: go back there, and a new product starts at that location
+  const scope = router.query.list === "hotel" ? "hotel" : "warehouse";
+  const listPath = scope === "hotel" ? "/hotel/products" : "/manage/products";
 
   // --- State ---
   const [name, setName] = useState(props.name || "");
@@ -83,6 +87,7 @@ export default function ProductForm(props) {
   const [childSalePrice, setChildSalePrice] = useState(props.childSalePrice ?? "");
   const [selectedLocations, setSelectedLocations] = useState(props.locations || []);
   const [allLocations, setAllLocations] = useState([]);
+  const [storeLocations, setStoreLocations] = useState([]);
 
   const [isPromotion, setIsPromotion] = useState(props.isPromotion || false);
   const [promoPrice, setPromoPrice] = useState(props.promoPrice ?? "");
@@ -183,10 +188,17 @@ export default function ProductForm(props) {
         const store = res.data?.store;
         if (store?.locations && Array.isArray(store.locations)) {
           setAllLocations(store.locations.map((loc) => loc.name || loc));
+          setStoreLocations(store.locations);
         }
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (props._id || !router.isReady) return;
+    const start = pickScopeLocation(storeLocations, scope)?.name;
+    if (start) setSelectedLocations((current) => (current.length ? current : [start]));
+  }, [props._id, router.isReady, scope, storeLocations]);
 
   // Reset promo fields if unchecked
   useEffect(() => {
@@ -385,15 +397,15 @@ export default function ProductForm(props) {
       return;
     }
 
-    router.push("/manage/products");
-  }, [goToProducts, router, returnTo, returnRow, name, packType, qtyPerPack, costPrice]);
+    router.push(listPath);
+  }, [goToProducts, router, returnTo, returnRow, name, packType, qtyPerPack, costPrice, listPath]);
 
   const handleCancel = () => {
     if (typeof window !== "undefined" && props._id) {
       sessionStorage.setItem("products:highlight", String(props._id));
     }
 
-    router.push("/manage/products");
+    router.push(listPath);
   };
 
   function generateBarcode() {
@@ -602,7 +614,9 @@ export default function ProductForm(props) {
                 ))}
               </div>
             )}
-            <p className="text-xs text-gray-400">Assign product to specific store locations.</p>
+            <p className="text-xs text-gray-400">
+              Warehouse products show under Manage → Product List, hotel products under Hotel → Hotel Products. A product can be at both.
+            </p>
           </div>
         </div>
       </Section>

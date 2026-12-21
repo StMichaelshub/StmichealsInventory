@@ -116,6 +116,13 @@ const StaffSchema = new Schema(
       type: Boolean,
       default: true,
     },
+
+    // Takes bakery batches out (a bakery sales person). Picked at the Warehouse till's BAKERY tab,
+    // even when not shown on the till's login screen.
+    bakerySales: {
+      type: Boolean,
+      default: false,
+    },
   },
   { timestamps: true }
 );

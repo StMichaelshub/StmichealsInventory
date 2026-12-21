@@ -3,6 +3,8 @@ import { useRouter } from "next/router";
 import { apiClient } from "@/lib/api-client";
 import { clearAllAppCaches } from "@/lib/clearAllCaches";
 import { showToastMessage } from "@/lib/toast-state";
+import { HOTEL_PAGES } from "@/lib/hotelPages";
+import { normalizePermissions } from "@/lib/permission-utils";
 
 /* ===== Ripple Handler ===== */
 function createRipple(event) {
@@ -96,7 +98,7 @@ export default function Login({ staffList, locations }) {
       // Determine redirect based on user permissions
       const loggedInUser = res.data.user;
       const isAdmin = loggedInUser?.role === "admin";
-      const perms = loggedInUser?.permissions || [];
+      const perms = normalizePermissions(loggedInUser?.permissions);
       const hasDashboard = isAdmin || perms.includes("dashboard");
 
       if (hasDashboard) {
@@ -108,6 +110,8 @@ export default function Login({ staffList, locations }) {
           { perm: "manage", path: "/manage/products" },
           { perm: "stock.management", path: "/stock/management" },
           { perm: "stock", path: "/stock/management" },
+          { perm: "bakery", path: "/bakery" },
+          ...HOTEL_PAGES.flatMap((page) => page.permissions.map((perm) => ({ perm, path: page.href }))),
           { perm: "reporting.sales-report", path: "/reporting/reporting" },
           { perm: "reporting", path: "/reporting/reporting" },
           { perm: "expenses.entry", path: "/expenses/expenses" },

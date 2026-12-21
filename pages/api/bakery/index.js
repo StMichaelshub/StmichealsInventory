@@ -2,17 +2,34 @@
  * GET /api/bakery?date=YYYY-MM-DD
  *
  * The bakery day record for the Warehouse: the baking batches saved that day
- * (removed ones are listed but not counted), the losses, and per product what was
- * baked, sold as units on the tills, lost, and what is in stock now. Also returns
- * every loss still waiting for an admin.
+ * (removed ones are listed but not counted), the batches sent out at the till that
+ * day (to drivers and wholesale customers), the losses, and per product what was
+ * baked, sent out, returned, sold in batches, sold as units on the tills, lost,
+ * and what is in stock now. Also returns every loss still waiting for an admin.
+ *
+ * Each baking batch comes with what happened to its bread so far (sent out, sold, back,
+ * lost, left; any day), and `openProductions` lists the baking batches of the last week
+ * with bread left, for reporting a loss against one.
  */
 import mongoose from "mongoose";
 import { mongooseConnect } from "@/lib/mongodb";
 import { authMiddleware, isAdmin } from "@/lib/auth-middleware";
-import { BakeryLoss, BakeryProduction } from "@/models/Bakery";
+import { BakeryBatch, BakeryLoss, BakeryProduction } from "@/models/Bakery";
 import Product from "@/models/Product";
 import Transaction from "@/models/Transactions";
-import { BAKERY_SALES_CHANNEL, getBakeryLocation, getLagosDayRange, resolveDayKey, toMoney, toQty } from "@/lib/bakery";
+import {
+  BAKERY_SALES_CHANNEL,
+  describeProduction,
+  getBakeryLocation,
+  getLagosDayRange,
+  getProductionUsage,
+  resolveDayKey,
+  toMoney,
+  toQty,
+} from "@/lib/bakery";
+
+const OPEN_PRODUCTION_DAYS = 7;
+const shiftDay = (dayKey, days) => new Date(Date.parse(`${dayKey}T12:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
 
 export default async function handler(req, res) {
   const authError = authMiddleware(req, res);
@@ -32,13 +49,36 @@ export default async function handler(req, res) {
     }
 
     const dayFilter = { locationId: location._id, dayKey };
-    const [production, losses, pendingLosses] = await Promise.all([
+    const [rawProduction, batches, losses, pendingLosses, recentProduction] = await Promise.all([
       BakeryProduction.find(dayFilter).sort({ createdAt: -1 }).lean(),
+      BakeryBatch.find(dayFilter).sort({ sentAt: -1 }).lean(),
       BakeryLoss.find(dayFilter).sort({ createdAt: -1 }).lean(),
       BakeryLoss.find({ status: "pending" }).sort({ createdAt: 1 }).limit(200).lean(),
+      BakeryProduction.find({
+        locationId: location._id,
+        status: { $ne: "voided" },
+        dayKey: { $gte: shiftDay(resolveDayKey(), -(OPEN_PRODUCTION_DAYS - 1)) },
+      })
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .lean(),
     ]);
 
-    // One row per product baked or lost that day.
+    // What happened to each baking batch's bread so far (on any day)
+    const usage = await getProductionUsage([...rawProduction, ...recentProduction].map((entry) => entry._id));
+    const production = rawProduction.map((entry) => describeProduction(entry, usage));
+    const openProductions = recentProduction
+      .map((entry) => describeProduction(entry, usage))
+      .filter((entry) => entry.usageTotals.left > 0)
+      .map(({ _id, batchNumber, dayKey: day, createdAt, lines }) => ({
+        _id,
+        batchNumber,
+        dayKey: day,
+        createdAt,
+        lines: lines.filter((line) => line.left > 0).map(({ productId, name, left }) => ({ productId, name, left })),
+      }));
+
+    // One row per product baked, sent out or lost that day.
     const rows = new Map();
     const rowFor = (productId, name, unitCost) => {
       const key = String(productId);
@@ -49,10 +89,15 @@ export default async function handler(req, res) {
           unitCost: toMoney(unitCost),
           baked: 0,
           bakingBatches: 0,
+          sentOut: 0,
+          returned: 0,
+          soldInBatches: 0,
+          stillOut: 0,
           soldHere: 0,
           soldElsewhere: 0,
           lossesApproved: 0,
           lossesPending: 0,
+          leftFromBaking: 0,
           inStock: 0,
         });
       }
@@ -61,10 +106,27 @@ export default async function handler(req, res) {
 
     const activeProduction = production.filter((entry) => entry.status !== "voided");
     activeProduction.forEach((entry) =>
-      (entry.items || []).forEach((item) => {
-        const row = rowFor(item.productId, item.name, item.unitCost);
-        row.baked += Number(item.qty || 0);
+      (entry.lines || []).forEach((line) => {
+        const row = rowFor(line.productId, line.name, line.unitCost);
+        row.baked += Number(line.baked || 0);
         row.bakingBatches += 1;
+        row.leftFromBaking += Number(line.left || 0);
+      })
+    );
+    // Batches sent out that day (cancelled ones put everything back, so they don't count).
+    const activeBatches = batches.filter((batch) => batch.status !== "cancelled");
+    activeBatches.forEach((batch) =>
+      (batch.items || []).forEach((item) => {
+        const row = rowFor(item.productId, item.name, item.unitCost);
+        const out = Number(item.qtyOut || 0);
+        row.sentOut += out;
+        if (batch.status === "out") {
+          row.stillOut += out;
+        } else {
+          const back = Number(item.qtyReturned || 0);
+          row.returned += back;
+          row.soldInBatches += out - back;
+        }
       })
     );
     losses.forEach((loss) => {
@@ -140,8 +202,21 @@ export default async function handler(req, res) {
       bakedValue: toMoney(activeProduction.reduce((sum, entry) => sum + Number(entry.totalCost || 0), 0)),
       soldHereQty: toQty(sheet.reduce((sum, row) => sum + row.soldHere, 0)),
       soldElsewhereQty: toQty(sheet.reduce((sum, row) => sum + row.soldElsewhere, 0)),
+      batchCount: activeBatches.length,
+      batchesOut: activeBatches.filter((batch) => batch.status === "out").length,
+      batchValueOut: toMoney(activeBatches.reduce((sum, batch) => sum + Number(batch.valueOut || 0), 0)),
+      batchValueSold: toMoney(
+        activeBatches.filter((batch) => batch.status === "closed").reduce((sum, batch) => sum + Number(batch.valueSold || 0), 0)
+      ),
+      batchValueReturned: toMoney(
+        activeBatches.filter((batch) => batch.status === "closed").reduce((sum, batch) => sum + Number(batch.valueReturned || 0), 0)
+      ),
+      batchValueStillOut: toMoney(
+        activeBatches.filter((batch) => batch.status === "out").reduce((sum, batch) => sum + Number(batch.valueOut || 0), 0)
+      ),
       lossValueApproved: toMoney(losses.filter((loss) => loss.status === "approved").reduce((sum, loss) => sum + Number(loss.value || 0), 0)),
       lossesPending: pendingLosses.length,
+      leftFromBaking: toQty(activeProduction.reduce((sum, entry) => sum + Number(entry.usageTotals?.left || 0), 0)),
     };
 
     return res.status(200).json({
@@ -152,6 +227,8 @@ export default async function handler(req, res) {
       // Only an admin can correct or remove a baking batch.
       canEditBatches: isAdmin(req),
       production,
+      openProductions,
+      batches,
       losses,
       pendingLosses,
       sheet,
