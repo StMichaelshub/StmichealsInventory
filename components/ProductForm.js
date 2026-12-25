@@ -1,6 +1,7 @@
 import axios from "axios";
 import { useRouter } from "next/router";
 import { pickScopeLocation } from "@/lib/locationScope";
+import AIPriceSuggestion from "@/components/ai/AIPriceSuggestion";
 import { useState, useEffect } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faTrash, faBarcode } from "@fortawesome/free-solid-svg-icons";
@@ -754,6 +755,15 @@ export default function ProductForm(props) {
           type="number"
           value={salePriceIncTax}
           setValue={setSalePriceIncTax}
+        />
+        {/* Only for a saved product: the suggestion reads its sales */}
+        <AIPriceSuggestion
+          productId={props._id}
+          currentPrice={salePriceIncTax}
+          onApply={(price) => {
+            setSalePriceIncTax(String(price));
+            setMargin(calculateMarginPercent(Number(costPrice) || 0, price, Number(taxRate) || 0, applyTax).toFixed(2));
+          }}
         />
         <InputField
           label="Expiry Date (optional)"

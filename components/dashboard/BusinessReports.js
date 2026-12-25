@@ -7,9 +7,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, BedDouble, Croissant } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { TakingsChart, callHotelApi, compactNaira, percent, plural, shiftDay, shortDay } from "@/components/hotel/shared";
+import { TakingsChart, callHotelApi, compactNaira, percent, plural, shortDay } from "@/components/hotel/shared";
 import { useAuth } from "@/lib/useAuth";
-import { getTodayDateKey } from "@/lib/dateFilter";
+import { getPeriodDays } from "@/lib/periods";
 import { LOCATION_SCOPES } from "@/lib/locationScope";
 import { formatCurrency, formatNumber } from "@/lib/format";
 
@@ -19,30 +19,6 @@ const BAKERY_SERIES = [
   { key: "soldValue", label: "Sold in batches", color: "#00b894" },
 ];
 
-/** The days of a dashboard period, as the dashboard counts them (weeks start on Sunday). */
-export function getPeriodDays(period, custom = {}) {
-  const today = getTodayDateKey();
-  const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
-  const weekStart = shiftDay(today, -weekday);
-  const monthStart = `${today.slice(0, 8)}01`;
-  const lastMonthEnd = shiftDay(monthStart, -1);
-  switch (period) {
-    case "yesterday":
-      return { from: shiftDay(today, -1), to: shiftDay(today, -1) };
-    case "week":
-      return { from: weekStart, to: today };
-    case "lastWeek":
-      return { from: shiftDay(weekStart, -7), to: shiftDay(weekStart, -1) };
-    case "month":
-      return { from: monthStart, to: today };
-    case "lastMonth":
-      return { from: `${lastMonthEnd.slice(0, 8)}01`, to: lastMonthEnd };
-    case "custom":
-      return custom.startDate && custom.endDate ? { from: custom.startDate, to: custom.endDate } : null;
-    default:
-      return { from: today, to: today };
-  }
-}
 
 function useReport(url) {
   const [state, setState] = useState({ url: "", report: null, error: "" });

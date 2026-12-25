@@ -14,6 +14,7 @@ import { getTransactionFetchWindow, toTransactionRangeQuery } from "@/lib/dateFi
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { aggregateProductSales } from "@/lib/product-sales-report";
 import BusinessReports from "@/components/dashboard/BusinessReports";
+import SummaryPanel from "@/components/ai/SummaryPanel";
 import {
   ArrowRight,
   ChevronDown,
@@ -191,7 +192,7 @@ function getOrderCustomerDisplayName(order) {
 
 export default function Home() {
   const router = useRouter();
-  const { hasPermission } = useAuth();
+  const { hasPermission, isAdmin } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const { progress, start, onFetch, onProcess, complete } = useProgress();
@@ -967,6 +968,11 @@ export default function Home() {
                 );
               })()}
             </section>
+
+            {/* The AI's write-up of the same period; a custom period has no saved write-up */}
+            {selectedPeriod !== "custom" && (
+              <SummaryPanel compact period={selectedPeriod} isAdmin={isAdmin} />
+            )}
 
             <BusinessReports
               period={selectedPeriod}

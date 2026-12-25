@@ -53,6 +53,7 @@ const ROUTE_PERMISSIONS = {
   "/expenses/tax-analysis": "expenses.tax-analysis",
   "/expenses/tax-personal": "expenses.tax-personal",
   "/expenses": "expenses",
+  "/support/ai-assistant": ["support", "dashboard"],
   "/support": "support",
 };
 

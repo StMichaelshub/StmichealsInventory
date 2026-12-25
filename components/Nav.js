@@ -46,6 +46,10 @@ export default function Sidebar() {
   };
   const canAccessTransactionReport = canAccessAny(["reporting.transaction-report", "reporting.transactions"]);
   const hotelPages = HOTEL_PAGES.filter((page) => canAccessAny(page.permissions));
+  const supportPages = [
+    { href: "/support", label: "Support Center", permissions: ["support"] },
+    { href: "/support/ai-assistant", label: "AI Assistant", permissions: ["support", "dashboard"] },
+  ].filter((page) => canAccessAny(page.permissions));
   // Adding or editing a product opened from Hotel Products is still part of the Hotel
   const isProductPage = pathname.startsWith("/products");
   const onHotel = pathname.startsWith("/hotel") || (isProductPage && router.query.list === "hotel");
@@ -713,7 +717,29 @@ export default function Sidebar() {
               </a>
             </li>
             )}
-            {canAccess("support") && renderMenuItem("/support", faHeadset, "Support")}
+            {supportPages.length > 0 && (
+            <li className={`${pathname.startsWith("/support") ? activeLink : baseLink} relative`}>
+              <div className="flex flex-col items-center justify-center cursor-pointer" onClick={() => toggleMenu("support")}>
+                <FontAwesomeIcon icon={faHeadset} className="w-6 h-6" />
+                <span className="text-xs">Support</span>
+                <FontAwesomeIcon
+                  icon={faChevronRight}
+                  className={`absolute right-1.5 top-4 !w-2 !h-2.5 transition-transform duration-300 ${openMenu === "support" ? "rotate-90" : ""}`}
+                />
+              </div>
+              <ul
+                className={`fixed top-12 md:top-16 left-20 w-56 h-[calc(100vh-3rem)] md:h-[calc(100vh-4rem)] bg-white border-r border-gray-200 overflow-y-auto shadow-2xl transition-all duration-300 ease-in-out z-40 ${
+                  openMenu === "support" ? "translate-x-0 opacity-100 visible" : "translate-x-4 opacity-0 invisible"
+                }`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-4 py-3 border-b border-gray-200 sticky top-0 bg-white">
+                  <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Support</p>
+                </div>
+                {renderSubMenu(supportPages)}
+              </ul>
+            </li>
+            )}
           </ul>
         </nav>
       </aside>
@@ -1280,12 +1306,29 @@ export default function Sidebar() {
             )}
 
             {/* Support */}
-            {canAccess("support") && (
-            <li onClick={closeMenu}>
-              <Link href="/support" className={`block ${pathname === "/support" ? mobileActiveLink : mobileBaseLink}`}>
-                <FontAwesomeIcon icon={faHeadset} className="w-5 h-5" />
-                <span>Support</span>
-              </Link>
+            {supportPages.length > 0 && (
+            <li>
+              <button
+                onClick={() => toggleMenu("support")}
+                className={`w-full ${pathname.startsWith("/support") ? mobileActiveLink : mobileBaseLink} justify-between`}
+              >
+                <div className="flex items-center gap-3">
+                  <FontAwesomeIcon icon={faHeadset} className="w-5 h-5" />
+                  <span>Support</span>
+                </div>
+                <FontAwesomeIcon icon={faChevronRight} className={`w-4 h-4 transition-transform duration-300 ${openMenu === "support" ? "rotate-90" : ""}`} />
+              </button>
+              {openMenu === "support" && (
+                <ul className="bg-gray-50 border-l-4 border-blue-600">
+                  {supportPages.map((page) => (
+                  <li key={page.href} onClick={closeMenu}>
+                    <Link href={page.href} className={`block px-8 py-3 text-sm transition-all ${pathname === page.href ? "bg-blue-50 text-blue-700 font-semibold border-l-4 border-blue-600" : "text-gray-700 hover:bg-blue-50 hover:text-blue-600 border-l-4 border-transparent"}`}>
+                      {page.label}
+                    </Link>
+                  </li>
+                  ))}
+                </ul>
+              )}
             </li>
             )}
           </ul>
