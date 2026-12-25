@@ -2,7 +2,7 @@
  * Advice from the AI that a manager reviews: approve, reject, or mark as done. Nothing in the
  * business is changed by it; it is a record of what was suggested and what was decided.
  *
- * One per kind (and per product, for prices): generating it again replaces the waiting one.
+ * One per kind and location (per product, for prices): generating it again replaces the waiting one.
  */
 import mongoose, { Schema, models } from "mongoose";
 
@@ -11,6 +11,9 @@ export const RECOMMENDATION_TYPES = ["business", "restock", "products", "bakery"
 const AIRecommendationSchema = new Schema(
   {
     recommendationType: { type: String, required: true, enum: RECOMMENDATION_TYPES, index: true },
+    // The location it is about (a store location's id). None for a price suggestion
+    locationId: { type: Schema.Types.ObjectId, default: null, index: true },
+    locationName: { type: String, default: "" },
     // The product, for a price suggestion
     entityId: { type: Schema.Types.ObjectId, default: null },
     entityName: { type: String, default: "" },

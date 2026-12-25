@@ -4,7 +4,8 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, RefreshCw, Sparkles } from "lucide-react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
+import AIMark from "@/components/ai/AIMark";
 import { formatCurrency } from "@/lib/format";
 import { PERIOD_LABELS } from "@/lib/periods";
 
@@ -97,7 +98,7 @@ export default function SummaryPanel({ period: fixedPeriod, compact = false, onE
     if (!isAdmin) return null;
     return (
       <p className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-xs text-gray-600">
-        <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-600" />
+        <AIMark size={20} />
         No AI summary: {data?.error || error}{" "}
         <Link href="/support/ai-assistant" className="font-semibold text-violet-700 hover:underline">
           AI Assistant
@@ -109,7 +110,7 @@ export default function SummaryPanel({ period: fixedPeriod, compact = false, onE
   return (
     <section className="content-card space-y-4" aria-busy={loading}>
       <div className="flex flex-wrap items-center gap-2">
-        <Sparkles className="h-4 w-4 text-violet-600" />
+        <AIMark size={28} talking={loading} />
         <h2 className="text-base font-bold text-gray-900">AI summary{compact ? ` · ${PERIOD_LABELS[period] || ""}` : ""}</h2>
         {insight?.healthScore > 0 && <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${scoreStyle(insight.healthScore)}`}>{insight.healthScore}/100</span>}
         <div className="ml-auto flex flex-wrap items-center gap-2">

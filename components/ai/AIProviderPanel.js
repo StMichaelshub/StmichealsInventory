@@ -5,7 +5,8 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { apiClient } from "@/lib/api-client";
-import { Bot, CheckCircle2, XCircle, RefreshCw, AlertTriangle, Settings2 } from "lucide-react";
+import AIMark from "@/components/ai/AIMark";
+import { CheckCircle2, XCircle, RefreshCw, AlertTriangle, Settings2 } from "lucide-react";
 
 export default function AIProviderPanel({ isAdmin = false, onProviderChange, compact = false }) {
   const [settings, setSettings] = useState(null);
@@ -86,7 +87,7 @@ export default function AIProviderPanel({ isAdmin = false, onProviderChange, com
   return (
     <div className="content-card">
       <div className="flex flex-wrap items-center gap-2 mb-4">
-        <Bot size={18} className="text-violet-600" />
+        <AIMark size={26} talking={testing} />
         <h3 className="text-base font-semibold text-gray-800">AI Engine</h3>
         <span className="ml-auto flex items-center gap-2">
           <button

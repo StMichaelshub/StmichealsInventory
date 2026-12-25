@@ -3,7 +3,8 @@
  * account can see.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, BookOpen, Send, Sparkles } from "lucide-react";
+import { AlertTriangle, BookOpen, Send } from "lucide-react";
+import AIMark from "@/components/ai/AIMark";
 import { aiRequest } from "@/components/ai/SummaryPanel";
 import { renderAssistantText } from "@/components/ai/assistantText";
 
@@ -47,7 +48,7 @@ export default function AskPanel() {
   return (
     <section className="content-card flex h-[34rem] flex-col !p-0" aria-label="Ask the AI">
       <div className="flex items-center gap-2 border-b border-gray-200 px-4 py-3">
-        <Sparkles className="h-4 w-4 text-violet-600" />
+        <AIMark size={28} talking={sending} />
         <h2 className="text-base font-bold text-gray-900">Ask</h2>
         <span className="ml-auto text-xs text-gray-500">About the business, or how to do something in the app</span>
       </div>
@@ -74,6 +75,7 @@ export default function AskPanel() {
           const isError = message.role === "assistant" && message.source === "error";
           return (
             <div key={index} className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}>
+              {message.role === "assistant" && <AIMark size={28} className="mr-2 mt-auto" />}
               <div
                 className={`max-w-[85%] rounded-xl px-4 py-2.5 text-sm ${
                   message.role === "user" ? "bg-violet-700 text-white" : isError ? "border border-red-200 bg-red-50 text-red-800" : "bg-gray-100 text-gray-800"
@@ -95,7 +97,12 @@ export default function AskPanel() {
             </div>
           );
         })}
-        {sending && <div className="w-fit animate-pulse rounded-xl bg-gray-100 px-4 py-2.5 text-sm text-gray-500">Thinking…</div>}
+        {sending && (
+          <div className="flex">
+            <AIMark size={28} talking className="mr-2 mt-auto" />
+            <div className="w-fit animate-pulse rounded-xl bg-gray-100 px-4 py-2.5 text-sm text-gray-500">Thinking…</div>
+          </div>
+        )}
         <div ref={endRef} />
       </div>
 

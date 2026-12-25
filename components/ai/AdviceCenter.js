@@ -1,9 +1,10 @@
 /**
- * Advice from the AI for a manager to review: approve, reject, mark as done. An admin asks for
- * new advice; nothing in the business changes because of it.
+ * Advice from the AI for a manager to review, one location at a time: approve, reject, mark as done.
+ * An admin asks for new advice; nothing in the business changes because of it.
  */
-import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, MapPin, RefreshCw } from "lucide-react";
+import AIMark from "@/components/ai/AIMark";
 import { useDialog } from "@/components/DialogProvider";
 import { aiRequest } from "@/components/ai/SummaryPanel";
 import { formatCurrency, formatNumber } from "@/lib/format";
@@ -77,15 +78,23 @@ function Table({ head, rows }) {
 /** The worked-out part of each kind of advice. */
 function Details({ advice }) {
   const data = advice.data || {};
+  const restock = [...(data.urgent || []), ...(data.atMinimum || [])];
+  // Advice saved before moving stock was suggested has no such column
+  const canMove = restock.some((line) => line.move);
+  const move = (line) => (canMove ? [line.move ? `${qty(line.move.quantity)} from ${line.move.from}` : "—"] : []);
+  const inStock = (line) => `${line.stockSplitIsEstimated ? "≈ " : ""}${qty(line.inStock)}`;
   switch (advice.recommendationType) {
     case "restock":
       return (
         <div className="space-y-3">
           <Table
-            head={["Order now", "In stock", "Sells a day", "Days left", "Order", "Cost"]}
-            rows={(data.urgent || []).map((line) => [line.product, qty(line.inStock), qty(line.sellsPerDay), line.daysLeft === null ? "—" : line.daysLeft <= 0 ? "out" : line.daysLeft, qty(line.order), formatCurrency(line.cost)])}
+            head={["Needed now", "In stock", "Sells a day", "Days left", ...(canMove ? ["Move"] : []), "Order", "Cost"]}
+            rows={(data.urgent || []).map((line) => [line.product, inStock(line), qty(line.sellsPerDay), line.daysLeft === null ? "—" : line.inStock <= 0 ? "out" : line.daysLeft < 1 ? "under 1" : line.daysLeft, ...move(line), qty(line.order), formatCurrency(line.cost)])}
           />
-          <Table head={["At minimum", "In stock", "Order", "Cost"]} rows={(data.atMinimum || []).map((line) => [line.product, qty(line.inStock), qty(line.order), formatCurrency(line.cost)])} />
+          <Table head={["At minimum", "In stock", ...(canMove ? ["Move"] : []), "Order", "Cost"]} rows={(data.atMinimum || []).map((line) => [line.product, inStock(line), ...move(line), qty(line.order), formatCurrency(line.cost)])} />
+          {restock.some((line) => line.stockSplitIsEstimated) && (
+            <p className="text-[11px] text-gray-500">≈ The records don&apos;t show for certain how much of this is at each location. Count it before ordering.</p>
+          )}
           {data.lowButNotSelling?.length > 0 && (
             <p className="text-xs text-gray-600">
               <strong>Low but not selling, so not ordered:</strong> {data.lowButNotSelling.map((line) => line.product).join(", ")}
@@ -94,12 +103,12 @@ function Details({ advice }) {
           <Notes notes={data.notes} />
           {data.totalCost > 0 && (
             <p className="text-xs text-gray-700">
-              Ordering all of it: <strong>{formatCurrency(data.totalCost)}</strong>
+              {canMove ? "Ordering the rest" : "Ordering all of it"}: <strong>{formatCurrency(data.totalCost)}</strong>
             </p>
           )}
           {data.assumptions && (
             <p className="text-[11px] text-gray-500">
-              From the last {data.assumptions.salesWindowDays} days of sales, allowing {data.assumptions.leadDays} days for delivery, {data.assumptions.safetyDays} days&apos; cushion and{" "}
+              From the last {data.assumptions.salesWindowDays} days of sales{advice.locationName ? ` at ${advice.locationName}` : ""}, allowing {data.assumptions.leadDays} days for delivery, {data.assumptions.safetyDays} days&apos; cushion and{" "}
               {data.assumptions.coverDays} days of stock after it arrives. Bread is baked, so it isn&apos;t on this list.
             </p>
           )}
@@ -150,6 +159,11 @@ function AdviceCard({ advice, isAdmin, busy, onDecide }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${PRIORITY[advice.priority] || PRIORITY.medium}`}>{advice.priority}</span>
             <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${STATUS[advice.status]}`}>{STATUS_LABEL[advice.status]}</span>
+            {advice.locationName && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-800 ring-1 ring-violet-200">
+                <MapPin className="h-3 w-3" /> {advice.locationName}
+              </span>
+            )}
             <span className="text-[11px] text-gray-500">{KINDS.find((kind) => kind.key === advice.recommendationType)?.label}</span>
           </div>
           <h3 className="mt-1.5 text-sm font-semibold text-gray-900">{advice.title}</h3>
@@ -197,25 +211,42 @@ function AdviceCard({ advice, isAdmin, busy, onDecide }) {
   );
 }
 
-export default function AdviceCenter({ isAdmin = false, kinds: allowedKinds, onEngineProblem }) {
-  // Only the kinds this account may read (lib/ai/sections); the server applies the same rule
-  const kinds = allowedKinds ? KINDS.filter((entry) => allowedKinds.includes(entry.key)) : KINDS;
+export default function AdviceCenter({ isAdmin = false, onEngineProblem }) {
   const { prompt, toast } = useDialog();
   const [kind, setKind] = useState("all");
   const [advice, setAdvice] = useState(null);
   const [error, setError] = useState("");
   const [asking, setAsking] = useState("");
   const [busyId, setBusyId] = useState("");
+  // Each location with the kinds of advice that apply there and this account may read
+  const [locations, setLocations] = useState(null);
+  const [locationId, setLocationId] = useState("");
+  const latest = useRef(0);
+  // Until one is picked, the server answers for the first
+  const location = locations?.find((entry) => entry._id === locationId) || locations?.[0] || null;
+  const kinds = location ? KINDS.filter((entry) => location.kinds.includes(entry.key)) : [];
 
   const load = useCallback(async () => {
+    const request = ++latest.current;
+    const query = new URLSearchParams({ ...(locationId ? { locationId } : {}), ...(kind === "all" ? {} : { type: kind }) });
     try {
-      const data = await aiRequest(`/api/ai/advice${kind === "all" ? "" : `?type=${kind}`}`);
+      const data = await aiRequest(`/api/ai/advice?${query}`);
+      // A slower answer for the location or kind chosen before must not replace this one
+      if (request !== latest.current) return;
+      setLocations(data.locations || []);
       setAdvice(data.advice || []);
       setError("");
     } catch (loadError) {
-      setError(loadError.message);
+      if (request === latest.current) setError(loadError.message);
     }
-  }, [kind]);
+  }, [kind, locationId]);
+
+  const chooseLocation = (entry) => {
+    if (entry._id === location?._id) return;
+    setAdvice(null);
+    if (!entry.kinds.includes(kind)) setKind("all");
+    setLocationId(entry._id);
+  };
 
   useEffect(() => {
     load();
@@ -224,12 +255,12 @@ export default function AdviceCenter({ isAdmin = false, kinds: allowedKinds, onE
   const ask = async (type) => {
     setAsking(type);
     try {
-      const data = await aiRequest("/api/ai/advice", { type });
+      const data = await aiRequest("/api/ai/advice", { type, locationId: location._id });
       if (data.error) {
         onEngineProblem?.(data.error);
         toast({ title: data.recommendation ? "Worked out without the AI" : "No advice", message: data.error, tone: data.recommendation ? "warning" : "danger" });
       } else {
-        toast({ title: "Advice ready", message: "It's waiting for review below.", tone: "success" });
+        toast({ title: `Advice ready for ${location.name}`, message: "It's waiting for review below.", tone: "success" });
       }
       await load();
     } catch (askError) {
@@ -258,9 +289,31 @@ export default function AdviceCenter({ isAdmin = false, kinds: allowedKinds, onE
 
   return (
     <section className="space-y-4" aria-label="Advice">
-      {isAdmin && (
+      {locations?.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Location">
+          {locations.map((entry) => (
+            <button
+              key={entry._id}
+              type="button"
+              onClick={() => chooseLocation(entry)}
+              disabled={Boolean(asking)}
+              aria-pressed={entry._id === location._id}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-60 ${entry._id === location._id ? "bg-violet-700 text-white" : "bg-white text-gray-700 ring-1 ring-gray-200 hover:bg-violet-50"}`}
+            >
+              <MapPin className="h-4 w-4" /> {entry.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {isAdmin && location && (
         <div className="content-card flex flex-wrap items-center gap-2 !p-4">
-          <p className="mr-auto text-sm text-gray-700">Ask the AI for advice. It works from the last 14 to 30 days of figures.</p>
+          <p className="mr-auto flex items-center gap-2 text-sm text-gray-700">
+            <AIMark size={26} talking={Boolean(asking)} />
+            <span>
+              Ask the AI for advice about <strong>{location.name}</strong>. It works from its last 14 to 30 days of figures.
+            </span>
+          </p>
           {kinds.map((entry) => (
             <button
               key={entry.key}
@@ -294,8 +347,10 @@ export default function AdviceCenter({ isAdmin = false, kinds: allowedKinds, onE
         <p className="content-card text-sm text-red-700">{error}</p>
       ) : !advice ? (
         <div className="content-card h-24 animate-pulse" aria-label="Loading" />
+      ) : !location ? (
+        <p className="content-card text-sm text-gray-600">Advice is for one location at a time, and there are none yet. Add one in Setup first.</p>
       ) : advice.length === 0 ? (
-        <p className="content-card text-sm text-gray-600">No advice yet.{isAdmin ? " Use the buttons above to ask for some." : " An admin can ask for some."}</p>
+        <p className="content-card text-sm text-gray-600">No advice for {location.name}{kind === "all" ? "" : ` under ${KINDS.find((entry) => entry.key === kind)?.label}`} yet.{isAdmin ? " Use the buttons above to ask for some." : " An admin can ask for some."}</p>
       ) : (
         <div className="space-y-3">
           {advice.map((item) => (

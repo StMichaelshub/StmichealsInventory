@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, ShieldCheck } from "lucide-react";
+import AIMark from "@/components/ai/AIMark";
 import AskPanel from "@/components/ai/AskPanel";
 import SummaryPanel, { aiRequest } from "@/components/ai/SummaryPanel";
 import AdviceCenter from "@/components/ai/AdviceCenter";
@@ -45,9 +46,12 @@ export default function AIAssistantPage() {
     <div className="page-container">
       <div className="page-content space-y-6">
         <div className="page-header">
-          <div>
-            <h1 className="page-title">AI Assistant</h1>
-            <p className="page-subtitle">Questions about the business or the app, a summary of how things are going, and advice to review.</p>
+          <div className="flex items-center gap-3">
+            <AIMark size={44} />
+            <div>
+              <h1 className="page-title">AI Assistant</h1>
+              <p className="page-subtitle">Questions about the business or the app, a summary of how things are going, and advice for each location.</p>
+            </div>
           </div>
         </div>
 
@@ -80,7 +84,7 @@ export default function AIAssistantPage() {
 
         {tab === "ask" && <AskPanel />}
         {tab === "summary" && <SummaryPanel onEngineProblem={onProblem} />}
-        {tab === "advice" && <AdviceCenter isAdmin={isAdmin} kinds={adviceKinds} onEngineProblem={onProblem} />}
+        {tab === "advice" && <AdviceCenter isAdmin={isAdmin} onEngineProblem={onProblem} />}
         {tab === "engine" && <AIProviderPanel isAdmin={isAdmin} onProviderChange={onEngine} />}
 
         <p className="flex items-start gap-2 text-xs text-gray-500">

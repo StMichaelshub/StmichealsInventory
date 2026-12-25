@@ -3,7 +3,8 @@
  * the field: the price changes when the product is saved.
  */
 import { useState } from "react";
-import { Sparkles, X } from "lucide-react";
+import { X } from "lucide-react";
+import AIMark from "@/components/ai/AIMark";
 import { aiRequest } from "@/components/ai/SummaryPanel";
 import { formatCurrency } from "@/lib/format";
 
@@ -25,11 +26,11 @@ export default function AIPriceSuggestion({ productId, currentPrice, onApply }) 
   if (state.status === "idle") {
     return (
       <button type="button" onClick={() => ask()} className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-violet-700 hover:underline">
-        <Sparkles className="h-3.5 w-3.5" /> Suggest a price with AI
+        <AIMark size={18} /> Suggest a price with AI
       </button>
     );
   }
-  if (state.status === "loading") return <p className="mt-2 animate-pulse text-xs text-violet-700">Looking at its cost and sales…</p>;
+  if (state.status === "loading") return <p className="mt-2 flex items-center gap-1.5 text-xs text-violet-700"><AIMark size={18} talking /> Looking at its cost and sales…</p>;
   if (state.status === "error") {
     return (
       <p className="mt-2 text-xs text-gray-600">
@@ -50,6 +51,7 @@ export default function AIPriceSuggestion({ productId, currentPrice, onApply }) 
     <div className="mt-2 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm">
       <div className="flex items-start justify-between gap-2">
         <p className="font-semibold text-violet-900">
+          <AIMark size={20} className="mr-1.5 align-middle" />
           AI suggests {formatCurrency(suggested)}
           {Math.abs(difference) >= 1 && (
             <span className={`ml-2 text-xs ${difference > 0 ? "text-emerald-700" : "text-red-700"}`}>
