@@ -114,7 +114,7 @@ export default function StaffPage() {
       const fd = new FormData();
       fd.append("file", file);
       const res = await apiClient.post("/api/upload", fd);
-      const url = res.data?.links?.[0] || "";
+      const url = res.data?.links?.[0]?.full || "";
       setPhotoUrl(url);
       setFormData((prev) => ({ ...prev, photo: url }));
     } catch (err) { console.error("Photo upload failed:", err); }
@@ -132,7 +132,7 @@ export default function StaffPage() {
       const fd = new FormData();
       fd.append("file", file);
       const res = await apiClient.post("/api/upload", fd);
-      const url = res.data?.links?.[0] || "";
+      const url = res.data?.links?.[0]?.full || "";
       setEditForm((prev) => ({ ...prev, photo: url }));
     } catch (err) { console.error("Edit photo upload failed:", err); }
     finally { setUploadingEditPhoto(false); }

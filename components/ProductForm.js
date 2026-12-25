@@ -10,6 +10,7 @@ import useProgress from "@/lib/useProgress";
 import { formatCurrency } from "@/lib/format";
 import { getCachedCategories } from "@/lib/categoriesCache";
 import { clearCache } from "@/lib/useIndexedDBCache";
+import { discardImages } from "@/lib/discardUploads";
 import { useAuth } from "@/lib/useAuth";
 import {
   calculateMarginPercent,
@@ -989,7 +990,10 @@ export default function ProductForm(props) {
               <button
                 type="button"
                 className="absolute top-1 right-1 bg-red-500 text-white p-1 rounded"
-                onClick={() => setImages(images.filter((_, idx) => idx !== i))}
+                onClick={() => {
+                  discardImages(img);
+                  setImages(images.filter((_, idx) => idx !== i));
+                }}
               >
                 <FontAwesomeIcon icon={faTrash} />
               </button>

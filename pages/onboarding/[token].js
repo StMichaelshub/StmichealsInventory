@@ -61,7 +61,7 @@ export default function OnboardingPage() {
       fd.append("file", file);
       const res = await fetch("/api/upload", { method: "POST", body: fd });
       const data = await res.json();
-      const url = data?.links?.[0] || "";
+      const url = data?.links?.[0]?.full || "";
       if (type === "staff") setForm((prev) => ({ ...prev, photo: url }));
       else setGuarantor((prev) => ({ ...prev, photo: url }));
     } catch (err) {

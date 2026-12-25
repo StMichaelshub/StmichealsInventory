@@ -2,7 +2,7 @@ import { mongooseConnect } from "@/lib/mongodb";
 import { Category } from "@/models/Category";
 import Store from "@/models/Store";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
-import { deleteProductImages } from "@/lib/s3";
+import { removeImagesIfUnused, removedImageUrls } from "@/lib/imageCleanup";
 
 // Simple in-memory cache for categories (cleared on mutations)
 let categoriesCache = null;
@@ -129,20 +129,11 @@ export default async function handler(req, res) {
         { new: true }
       ).populate("parent");
 
-      // Delete S3 images that were removed during this edit
-      if (Array.isArray(existingCategory?.images) && existingCategory.images.length > 0) {
-        const updatedUrls = new Set(
-          images.flatMap((img) => [img?.full, img?.thumb]).filter(Boolean)
-        );
-        const removedImages = existingCategory.images.filter(
-          (img) => !updatedUrls.has(img?.full) && !updatedUrls.has(img?.thumb)
-        );
-        if (removedImages.length > 0) {
-          deleteProductImages(removedImages).catch((err) =>
-            console.error("[Categories] S3 image cleanup failed during edit:", err.message)
-          );
-        }
-      }
+      // Pictures taken off this category leave the bucket once nothing else uses them
+      await removeImagesIfUnused(
+        removedImageUrls(existingCategory?.images, updatedCategory?.images),
+        { label: "Category edit" }
+      );
 
       invalidateCache();
       await syncStoreLocationCategories(_id, Array.isArray(locations) ? locations : []);
@@ -155,12 +146,7 @@ export default async function handler(req, res) {
 
       const removedCategory = await Category.findByIdAndDelete(id);
 
-      // Delete associated S3 images
-      if (Array.isArray(removedCategory?.images) && removedCategory.images.length > 0) {
-        deleteProductImages(removedCategory.images).catch((err) =>
-          console.error("[Categories] S3 image cleanup failed for deleted category:", err.message)
-        );
-      }
+      await removeImagesIfUnused(removedCategory?.images, { label: "Category delete" });
 
       invalidateCache();
       return res.json({ success: true });

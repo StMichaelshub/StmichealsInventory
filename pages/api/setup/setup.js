@@ -5,7 +5,7 @@ import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { authMiddleware, isAdmin, isStaff } from "@/lib/auth-middleware";
 import { createMailTransport, getMailFromAddress } from "@/lib/mail";
-import { deleteS3Url } from "@/lib/s3";
+import { removeImagesIfUnused } from "@/lib/imageCleanup";
 
 function sanitizeUser(user) {
   if (!user) return null;
@@ -346,6 +346,7 @@ async function handlePost(req, res) {
         }
       : null;
 
+    let replacedLogo = "";
     if (!store) {
       store = new Store({
         storeName: nextStoreName,
@@ -370,12 +371,8 @@ async function handlePost(req, res) {
       }
       if (typeof email === "string") store.email = email;
       if (typeof logo === "string") {
-        // Delete old logo from S3 if it's being replaced
-        if (store.logo && store.logo !== logo) {
-          deleteS3Url(store.logo).catch((err) =>
-            console.error("[Setup] S3 logo cleanup failed:", err.message)
-          );
-        }
+        // The old logo is deleted from S3 once the new one is saved (below)
+        if (store.logo && store.logo !== logo) replacedLogo = store.logo;
         store.logo = logo;
       }
       if (normalizedReceiptSettings) {
@@ -402,6 +399,7 @@ async function handlePost(req, res) {
     }
 
     const savedStore = await store.save();
+    if (replacedLogo) await removeImagesIfUnused(replacedLogo, { label: "Store logo" });
 
     let user = adminRecord ? sanitizeUser(adminRecord) : null;
     const messageParts = ["✅ Setup saved successfully."];

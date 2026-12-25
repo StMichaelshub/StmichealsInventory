@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Layout from "@/components/Layout";
 import { showAlertDialog, showConfirmDialog } from "@/lib/dialogs";
+import { discardImages } from "@/lib/discardUploads";
 
 const SOCIAL_PLATFORMS = ["Instagram", "Facebook", "TikTok", "X", "YouTube", "WhatsApp", "LinkedIn", "Website"];
 const SOCIAL_SCOPES = [
@@ -497,7 +498,10 @@ export default function HeroPromoSetup() {
                 progress={heroProgress}
                 images={form.image}
                 onUpload={(file) => uploadImage(file, "image", setHeroProgress)}
-                onRemove={(index) => updateForm("image", form.image.filter((_, imageIndex) => imageIndex !== index))}
+                onRemove={(index) => {
+                  discardImages(form.image[index]);
+                  updateForm("image", form.image.filter((_, imageIndex) => imageIndex !== index));
+                }}
               />
               <Uploader
                 label="Background Image"
@@ -505,7 +509,10 @@ export default function HeroPromoSetup() {
                 progress={bgProgress}
                 images={form.bgImage}
                 onUpload={(file) => uploadImage(file, "bgImage", setBgProgress)}
-                onRemove={(index) => updateForm("bgImage", form.bgImage.filter((_, imageIndex) => imageIndex !== index))}
+                onRemove={(index) => {
+                  discardImages(form.bgImage[index]);
+                  updateForm("bgImage", form.bgImage.filter((_, imageIndex) => imageIndex !== index));
+                }}
               />
             </div>
 

@@ -5,6 +5,7 @@ import {
   normalizePosPermissions,
   normalizeStaffRole,
 } from "@/lib/pos-permissions";
+import { removeImagesIfUnused, removedImageUrls } from "@/lib/imageCleanup";
 
 export default async function handler(req, res) {
   const authError = authMiddleware(req, res);
@@ -40,7 +41,7 @@ export default async function handler(req, res) {
       const normalizedRole = normalizeStaffRole(role);
 
       // Only recalculate posPermissions if explicitly provided or role changed
-      const existingStaff = await Staff.findById(id).select("role posPermissions").lean();
+      const existingStaff = await Staff.findById(id).select("role posPermissions photo").lean();
       let resolvedPermissions;
       if (posPermissions !== undefined) {
         // Explicit permissions sent — normalize them
@@ -84,6 +85,11 @@ export default async function handler(req, res) {
         return res.status(404).json({ error: "Staff not found." });
       }
 
+      // A replaced photo leaves the bucket once nothing else uses it
+      await removeImagesIfUnused(removedImageUrls(existingStaff?.photo, updated.photo), {
+        label: "Staff photo",
+      });
+
       res.status(200).json(updated);
     } catch (err) {
       console.error("Update failed:", err);
@@ -95,6 +101,10 @@ export default async function handler(req, res) {
       if (!deleted) {
         return res.status(404).json({ error: "Staff not found." });
       }
+      await removeImagesIfUnused(
+        [deleted.photo, deleted.onboardingData?.photo, deleted.guarantor?.photo],
+        { label: "Staff delete" }
+      );
       return res.status(200).json({ success: true, message: "Staff deleted." });
     } catch (err) {
       console.error("Delete failed:", err);

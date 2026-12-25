@@ -25,6 +25,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import Loader from "@/components/Loader";
 import { getCachedCategories, invalidateCategoriesCache } from "@/lib/categoriesCache";
+import { discardImages } from "@/lib/discardUploads";
 
 const ICON_OPTIONS = [
   { value: "", label: "No Icon", icon: faImages },
@@ -155,6 +156,7 @@ export default function Categories() {
   };
 
   const removeImage = (index, isEdit = false) => {
+    discardImages(isEdit ? editedCategory?.images?.[index] : images[index]);
     if (isEdit)
       setEditedCategory((prev) => ({
         ...prev,

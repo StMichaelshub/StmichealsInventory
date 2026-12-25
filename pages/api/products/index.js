@@ -3,7 +3,7 @@ import Product from "@/models/Product";
 import { Category } from "@/models/Category";
 import { authMiddleware, isAdmin, isStaff } from "@/lib/auth-middleware";
 import { syncVendorAssignmentsForProduct } from "@/lib/vendorProductSync";
-import { deleteProductImages } from "@/lib/s3";
+import { removeImagesIfUnused, removedImageUrls } from "@/lib/imageCleanup";
 import {
   sanitizeMultilineText,
   sanitizePlainText,
@@ -591,23 +591,6 @@ export default async function handler(req, res) {
         });
       }
 
-      // Delete S3 images that were removed during this edit (best-effort)
-      if (Array.isArray(existingProduct.images) && existingProduct.images.length > 0) {
-        const updatedUrls = new Set(
-          (Array.isArray(updated.images) ? updated.images : [])
-            .flatMap((img) => [img?.full, img?.thumb])
-            .filter(Boolean)
-        );
-        const removedImages = existingProduct.images.filter(
-          (img) => !updatedUrls.has(img?.full) && !updatedUrls.has(img?.thumb)
-        );
-        if (removedImages.length > 0) {
-          deleteProductImages(removedImages).catch((err) =>
-            console.error("[Products] S3 image cleanup failed during edit:", err.message)
-          );
-        }
-      }
-
       await syncVendorAssignmentsForProduct({
         product: updated,
         previousVendorIds: existingProduct.vendors || [],
@@ -669,10 +652,18 @@ export default async function handler(req, res) {
         }
       }
 
+      // Pictures taken off this product leave the bucket once nothing else uses them.
+      // Done last, after the "(Unit)" product above has its new pictures too.
+      const imageCleanup = await removeImagesIfUnused(
+        removedImageUrls(existingProduct.images, updated.images),
+        { label: "Product edit" }
+      );
+
       return res.json({
         success: true,
         message: "Product updated successfully",
         data: updated,
+        imageCleanup,
       });
     }
 
@@ -705,16 +696,14 @@ export default async function handler(req, res) {
           });
         }
 
-        // Delete associated S3 images (best-effort, non-blocking)
-        if (Array.isArray(removed.images) && removed.images.length > 0) {
-          deleteProductImages(removed.images).catch((err) =>
-            console.error("[Products] S3 image cleanup failed for deleted product:", err.message)
-          );
-        }
+        // Its pictures leave the bucket unless another product (such as its
+        // "(Unit)" product) still shows them.
+        const imageCleanup = await removeImagesIfUnused(removed.images, { label: "Product delete" });
 
         return res.json({
           success: true,
           message: "Product permanently deleted",
+          imageCleanup,
         });
       }
 

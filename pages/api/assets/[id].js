@@ -2,6 +2,7 @@ import { mongooseConnect } from "@/lib/mongodb";
 import Asset from "@/models/Asset";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
 import { isValidObjectId } from "mongoose";
+import { removeImagesIfUnused, removedImageUrls } from "@/lib/imageCleanup";
 
 export default async function handler(req, res) {
   const authError = authMiddleware(req, res);
@@ -68,8 +69,13 @@ export default async function handler(req, res) {
       }
 
       // General update
+      const before = await Asset.findById(id).select("image images").lean();
       const asset = await Asset.findByIdAndUpdate(id, req.body, { new: true });
       if (!asset) return res.status(404).json({ error: "Asset not found" });
+      await removeImagesIfUnused(
+        removedImageUrls([before?.image, before?.images], [asset.image, asset.images]),
+        { label: "Asset edit" }
+      );
       return res.status(200).json({ success: true, asset });
     } catch (err) {
       return res.status(500).json({ error: err.message });
@@ -80,6 +86,7 @@ export default async function handler(req, res) {
     try {
       const asset = await Asset.findByIdAndDelete(id);
       if (!asset) return res.status(404).json({ error: "Asset not found" });
+      await removeImagesIfUnused([asset.image, asset.images], { label: "Asset delete" });
       return res.status(200).json({ success: true, message: "Asset deleted" });
     } catch (err) {
       return res.status(500).json({ error: err.message });

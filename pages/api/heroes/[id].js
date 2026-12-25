@@ -4,7 +4,7 @@ import { requireStaffAuth } from "@/lib/auth-middleware";
 import Hero from "@/models/Hero";
 import "@/models/Campaign";
 import "@/models/Promotion";
-import { deleteProductImages } from "@/lib/s3";
+import { removeImagesIfUnused, removedImageUrls } from "@/lib/imageCleanup";
 
 const SOCIAL_SCOPES = new Set(["warehouse", "hotel", "both"]);
 
@@ -128,25 +128,13 @@ export default async function handler(req, res) {
 
       if (!updated) return res.status(404).json({ error: "Hero not found" });
 
-      // Delete S3 images that were removed during this edit
+      // Pictures taken off this banner leave the bucket once nothing else uses them.
+      // Compared with what was saved, so a request that left bgImage out keeps it.
       if (existingHero) {
-        const updatedUrls = new Set(
-          [...(Array.isArray(image) ? image : []), ...(Array.isArray(bgImage) ? bgImage : [])]
-            .flatMap((img) => [img?.full, img?.thumb])
-            .filter(Boolean)
+        await removeImagesIfUnused(
+          removedImageUrls([existingHero.image, existingHero.bgImage], [updated.image, updated.bgImage]),
+          { label: "Banner edit" }
         );
-        const previousImages = [
-          ...(Array.isArray(existingHero.image) ? existingHero.image : []),
-          ...(Array.isArray(existingHero.bgImage) ? existingHero.bgImage : []),
-        ];
-        const removedImages = previousImages.filter(
-          (img) => !updatedUrls.has(img?.full) && !updatedUrls.has(img?.thumb)
-        );
-        if (removedImages.length > 0) {
-          deleteProductImages(removedImages).catch((err) =>
-            console.error("[Heroes] S3 image cleanup failed during edit:", err.message)
-          );
-        }
       }
 
       return res.json(updated);
@@ -156,16 +144,7 @@ export default async function handler(req, res) {
       const deleted = await Hero.findByIdAndDelete(id);
       if (!deleted) return res.status(404).json({ error: "Hero not found" });
 
-      // Delete all S3 images for this hero
-      const allImages = [
-        ...(Array.isArray(deleted.image) ? deleted.image : []),
-        ...(Array.isArray(deleted.bgImage) ? deleted.bgImage : []),
-      ];
-      if (allImages.length > 0) {
-        deleteProductImages(allImages).catch((err) =>
-          console.error("[Heroes] S3 image cleanup failed for deleted hero:", err.message)
-        );
-      }
+      await removeImagesIfUnused([deleted.image, deleted.bgImage], { label: "Banner delete" });
 
       return res.json({ message: "Hero deleted successfully" });
     }
