@@ -1,19 +1,17 @@
 /**
- * Hotel → Hotel Report: room and other sales, occupancy and nights over a range of days, by day,
- * room and product. Data: GET /api/hotel/report.
+ * Hotel → Hotel Report: room and other sales, occupancy and nights over a range of days, beside the
+ * same number of days before, by room, product and time. Data: GET /api/hotel/report.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import Loader from "@/components/Loader";
-import { LoadError, PageHeader, PeriodBar, TakingsChart, Tile, callHotelApi, percent, plural, shiftDay, shortDay } from "@/components/hotel/shared";
+import { SalesTrendPanel, beforeLabel, periodLabel, pointLabel, useHotelReport } from "@/components/hotel/SalesTrend";
+import { Choices, DataTable, LoadError, PageHeader, PeriodBar, Tile, hotelPeriods, percent, plural, shiftDay } from "@/components/hotel/shared";
 import { getTodayDateKey } from "@/lib/dateFilter";
 import { formatCurrency, formatNumber } from "@/lib/format";
 
-const SECTIONS = [
-  { key: "rooms", label: "By room" },
-  { key: "products", label: "Food, drinks and other" },
-  { key: "days", label: "By day" },
-];
+const STEP_LABELS = { hour: "By hour", day: "By day", week: "By week", month: "By month" };
+const STEP_COLUMNS = { hour: "Hour", day: "Day", week: "Week", month: "Month" };
 
 const csvCell = (value) => {
   const cell = value === null || value === undefined ? "" : String(value);
@@ -46,84 +44,45 @@ function downloadCsv(report) {
   URL.revokeObjectURL(url);
 }
 
-/** columns: [{ label, value(row), right? }] */
-function Table({ columns, rows, empty, rowKey }) {
-  if (rows.length === 0) return <p className="px-4 py-8 text-center text-sm text-gray-500">{empty}</p>;
-  return (
-    <div className="overflow-x-auto">
-      <table className="min-w-full text-sm">
-        <thead className="bg-gray-50 text-left text-xs uppercase text-gray-500">
-          <tr>
-            {columns.map((column) => (
-              <th key={column.label} className={`px-4 py-3 ${column.right ? "text-right" : ""}`}>
-                {column.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-gray-100">
-          {rows.map((row) => (
-            <tr key={rowKey(row)}>
-              {columns.map((column, index) => (
-                <td key={column.label} className={`px-4 py-3 ${column.right ? "text-right tabular-nums" : ""} ${index === 0 ? "font-medium text-gray-900" : "text-gray-700"}`}>
-                  {column.value(row)}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 export default function HotelReportPage() {
   const today = getTodayDateKey();
-  const [range, setRange] = useState({ key: "7", from: shiftDay(today, -6), to: today });
+  const [range, setRange] = useState({ key: "30", from: shiftDay(today, -29), to: today });
+  const [step, setStep] = useState("");
   const [section, setSection] = useState("rooms");
-  const [report, setReport] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setReport(await callHotelApi(`/api/hotel/report?from=${range.from}&to=${range.to}`));
-      setError("");
-    } catch (loadError) {
-      setError(loadError.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [range.from, range.to]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const [tries, setTries] = useState(0);
+  const { report, error, loading } = useHotelReport(`from=${range.from}&to=${range.to}&by=${step}&r=${tries}`);
+  const reload = () => setTries(tries + 1);
+  const changeRange = (next) => {
+    setRange(next);
+    setStep("");
+  };
 
   const totals = report?.totals;
+  const reserved = totals ? [...Object.values(totals.stays), ...Object.values(totals.tables)].reduce((sum, count) => sum + count, 0) : 0;
+  const by = report?.trend.by;
+  const sales = (figures) => figures.roomRevenue + figures.otherRevenue;
   return (
     <div className="page-container">
       <div className="page-content space-y-6">
         <PageHeader title="Hotel Report" subtitle="Sales at the Hotel, and how full the rooms are." />
-        <PeriodBar value={range} onChange={setRange}>
-          <button type="button" onClick={load} disabled={loading} className="btn-action-secondary inline-flex items-center gap-2">
+        <PeriodBar value={range} onChange={changeRange}>
+          <button type="button" onClick={reload} disabled={loading} className="btn-action-secondary inline-flex items-center gap-2">
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
           </button>
-          <button type="button" onClick={() => downloadCsv(report)} disabled={!report} className="btn-action-secondary inline-flex items-center gap-2">
+          <button type="button" onClick={() => downloadCsv(report)} disabled={!report || loading} className="btn-action-secondary inline-flex items-center gap-2 disabled:opacity-50">
             <Download className="h-4 w-4" /> Export CSV
           </button>
         </PeriodBar>
 
-        {error ? (
-          <LoadError message={error} onRetry={load} />
+        {!report && error && !loading ? (
+          <LoadError message={error} onRetry={reload} />
         ) : !report ? (
           <div className="content-card text-center">
             <Loader size="md" text="Loading the report..." />
           </div>
         ) : (
-          <>
-            <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+          <div className={`space-y-6 transition-opacity ${loading ? "opacity-60" : ""}`}>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <Tile label="Hotel sales" value={formatCurrency(totals.revenue)} hint="Rooms and everything else" />
               <Tile label="Rooms" value={formatCurrency(totals.roomRevenue)} hint={plural(totals.roomSales, "sale")} />
               <Tile label="Food, drinks and other" value={formatCurrency(totals.otherRevenue)} hint={plural(totals.otherSales, "sale")} />
@@ -133,44 +92,34 @@ export default function HotelReportPage() {
                 hint={`${formatNumber(totals.nights)} of ${plural(totals.roomNightsAvailable, "room night")}`}
               />
               <Tile label="Average a night" value={formatCurrency(totals.averageRate)} hint="Room sales over nights" />
-              <Tile
-                label="New reservations"
-                value={formatNumber(Object.values(totals.stays).reduce((sum, count) => sum + count, 0) + Object.values(totals.tables).reduce((sum, count) => sum + count, 0))}
-                hint={`${formatNumber(totals.stays.cancelled + totals.tables.cancelled)} cancelled`}
-              />
+              <Tile label="New reservations" value={formatNumber(reserved)} hint={`${formatNumber(totals.stays.cancelled + totals.tables.cancelled)} cancelled`} />
             </div>
 
-            <div className="content-card">
-              <h2 className="mb-3 text-base font-semibold text-gray-900">{report.from === report.to ? `Sales on ${shortDay(report.from)}` : "Sales by day"}</h2>
-              {totals.revenue > 0 ? (
-                <TakingsChart daily={report.daily} />
-              ) : (
-                <p className="py-10 text-center text-sm text-gray-500">
-                  No hotel sales in these days. Sales show here when they are made on a till signed in at the {report.location.name}, or when a stay is marked
-                  completed.
-                </p>
-              )}
-            </div>
+            <SalesTrendPanel
+              report={report}
+              label={periodLabel(report, hotelPeriods(today))}
+              onStep={setStep}
+              empty={`No hotel sales in these days, or in the ones before. Sales show here when they are made on a till signed in at the ${report.location.name}, or when a stay is marked completed.`}
+            />
 
             <div className="content-card overflow-hidden !p-0">
-              <div className="flex flex-wrap gap-2 border-b border-gray-200 px-4 py-3">
-                {SECTIONS.map((entry) => (
-                  <button
-                    key={entry.key}
-                    type="button"
-                    onClick={() => setSection(entry.key)}
-                    aria-pressed={section === entry.key}
-                    className={`rounded-full px-3 py-1.5 text-sm font-semibold ${section === entry.key ? "bg-sky-700 text-white" : "bg-gray-100 text-gray-700 hover:bg-sky-50"}`}
-                  >
-                    {entry.label}
-                  </button>
-                ))}
+              <div className="border-b border-gray-200 px-4 py-3">
+                <Choices
+                  label="What to list"
+                  options={[
+                    { key: "rooms", label: "By room" },
+                    { key: "products", label: "Food, drinks and other" },
+                    { key: "time", label: STEP_LABELS[by] },
+                  ]}
+                  value={section}
+                  onChange={setSection}
+                />
               </div>
               {section === "rooms" && (
-                <Table
+                <DataTable
                   rowKey={(room) => room.roomId}
                   rows={report.rooms}
-                  empty="There are no rooms yet. Add them in Hotel Products."
+                  empty="There are no rooms yet. Add them in Rooms."
                   columns={[
                     { label: "Room", value: (room) => room.name },
                     { label: "Price a night", right: true, value: (room) => formatCurrency(room.rate) },
@@ -181,7 +130,7 @@ export default function HotelReportPage() {
                 />
               )}
               {section === "products" && (
-                <Table
+                <DataTable
                   rowKey={(product) => product.productId || product.name}
                   rows={report.products}
                   empty="Nothing but rooms was sold at the Hotel in these days."
@@ -192,22 +141,23 @@ export default function HotelReportPage() {
                   ]}
                 />
               )}
-              {section === "days" && (
-                <Table
-                  rowKey={(day) => day.dayKey}
-                  rows={report.daily}
-                  empty=""
+              {section === "time" && (
+                <DataTable
+                  rowKey={(point) => point.key}
+                  rows={report.trend.points.filter((point) => !point.ahead)}
+                  empty="These days haven't come yet."
                   columns={[
-                    { label: "Day", value: (day) => shortDay(day.dayKey) },
-                    { label: "Rooms", right: true, value: (day) => formatCurrency(day.roomRevenue) },
-                    { label: "Food, drinks and other", right: true, value: (day) => formatCurrency(day.otherRevenue) },
-                    { label: "Total", right: true, value: (day) => formatCurrency(day.roomRevenue + day.otherRevenue) },
-                    { label: "Room nights", right: true, value: (day) => formatNumber(day.nights) },
+                    { label: STEP_COLUMNS[by], value: (point) => pointLabel(point, by) },
+                    { label: "Rooms", right: true, value: (point) => formatCurrency(point.roomRevenue) },
+                    { label: "Food, drinks and other", right: true, value: (point) => formatCurrency(point.otherRevenue) },
+                    { label: "Total", right: true, value: (point) => <span className="font-semibold text-gray-900">{formatCurrency(sales(point))}</span> },
+                    { label: beforeLabel(report), right: true, value: (point) => formatCurrency(sales(point.before)) },
+                    ...(by === "hour" ? [] : [{ label: "Room nights", right: true, value: (point) => formatNumber(point.nights) }]),
                   ]}
                 />
               )}
             </div>
-          </>
+          </div>
         )}
       </div>
     </div>

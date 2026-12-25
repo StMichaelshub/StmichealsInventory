@@ -38,15 +38,17 @@ export default function HotelGuestsPage() {
     <div className="page-container">
       <div className="page-content space-y-6">
         <PageHeader title="Guests" subtitle="Everyone who has reserved a room or table, or is staying now." />
-        <div className="search-input-wrapper max-w-lg">
-          <Search className="search-input-icon" />
-          <input
-            type="text"
-            className="search-input"
-            placeholder="Search by name, phone or email"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
+        <div className="content-card !p-4">
+          <div className="search-input-wrapper !max-w-none">
+            <Search className="search-input-icon" />
+            <input
+              type="text"
+              className="search-input"
+              placeholder="Search by name, phone or email"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
         </div>
         {error && !data ? (
           <LoadError message={error} onRetry={load} />
@@ -61,28 +63,28 @@ export default function HotelGuestsPage() {
         ) : (
           <div className="content-card overflow-hidden !p-0">
             <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
-                <thead className="bg-gray-50 text-left text-xs uppercase text-gray-500">
+              <table className="data-table">
+                <thead>
                   <tr>
-                    <th className="px-4 py-3">Guest</th>
-                    <th className="px-4 py-3">Contact</th>
+                    <th>Guest</th>
+                    <th>Contact</th>
                     {COUNTS.map((column) => (
-                      <th key={column.key} className="px-4 py-3 text-right">
+                      <th key={column.key} className="!text-right">
                         {column.label}
                       </th>
                     ))}
-                    <th className="px-4 py-3 text-right">Paid for rooms</th>
-                    <th className="px-4 py-3">Last seen</th>
+                    <th className="!text-right">Paid for rooms</th>
+                    <th>Last seen</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100">
+                <tbody>
                   {guests.map((guest) => (
                     <tr key={guest.key}>
-                      <td className="px-4 py-3">
+                      <td>
                         <p className="font-semibold text-gray-900">{guest.name}</p>
                         {guest.room && <p className="text-xs font-semibold text-sky-700">In {guest.room} now</p>}
                       </td>
-                      <td className="px-4 py-3 text-gray-600">
+                      <td>
                         {guest.phone && (
                           <a href={`tel:${guest.phone}`} className="block hover:text-sky-700">
                             {guest.phone}
@@ -95,12 +97,12 @@ export default function HotelGuestsPage() {
                         )}
                       </td>
                       {COUNTS.map((column) => (
-                        <td key={column.key} className="px-4 py-3 text-right tabular-nums">
+                        <td key={column.key} className="text-right tabular-nums">
                           {formatNumber(guest[column.key])}
                         </td>
                       ))}
-                      <td className="px-4 py-3 text-right font-semibold tabular-nums">{formatCurrency(guest.spent)}</td>
-                      <td className="whitespace-nowrap px-4 py-3 text-gray-600">{stampDay(guest.lastSeen)}</td>
+                      <td className="text-right font-semibold tabular-nums">{formatCurrency(guest.spent)}</td>
+                      <td className="whitespace-nowrap">{stampDay(guest.lastSeen)}</td>
                     </tr>
                   ))}
                 </tbody>

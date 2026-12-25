@@ -1,21 +1,23 @@
 /**
- * Hotel → Rooms: every room, who is in it, and checking guests in and out.
+ * Hotel → Rooms: every room, who is in it, checking guests in and out, and adding or changing rooms.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { BedDouble, CalendarClock, DoorOpen, LogIn, LogOut, Phone, Plus, RefreshCw } from "lucide-react";
+import { BedDouble, CalendarClock, DoorOpen, LogIn, LogOut, Pencil, Phone, Plus, RefreshCw } from "lucide-react";
 import Loader from "@/components/Loader";
 import ReservationForm from "@/components/hotel/ReservationForm";
+import RoomForm from "@/components/hotel/RoomForm";
+import HotelSales from "@/components/hotel/SalesTrend";
 import { useDialog } from "@/components/DialogProvider";
-import { Field, LoadError, Modal, PageHeader, callHotelApi, plural, shiftDay, shortDay, stampDay } from "@/components/hotel/shared";
+import { Choices, Field, LoadError, Modal, PageHeader, callHotelApi, plural, shiftDay, shortDay, stampDay } from "@/components/hotel/shared";
 import { useAuth } from "@/lib/useAuth";
 import { apiClient } from "@/lib/api-client";
 import { formatCurrency } from "@/lib/format";
 
 const STATES = {
-  available: { label: "Free", Icon: DoorOpen, badge: "bg-emerald-100 text-emerald-800", edge: "border-l-emerald-500" },
-  reserved: { label: "Reserved", Icon: CalendarClock, badge: "bg-amber-100 text-amber-800", edge: "border-l-amber-500" },
-  occupied: { label: "Occupied", Icon: BedDouble, badge: "bg-sky-100 text-sky-800", edge: "border-l-sky-600" },
+  available: { label: "Free", Icon: DoorOpen, badge: "bg-emerald-100 text-emerald-800" },
+  reserved: { label: "Reserved", Icon: CalendarClock, badge: "bg-amber-100 text-amber-800" },
+  occupied: { label: "Occupied", Icon: BedDouble, badge: "bg-sky-100 text-sky-800" },
 };
 const smallButton = "inline-flex items-center gap-1.5 !px-3 !py-1.5 text-xs disabled:opacity-50";
 
@@ -96,15 +98,22 @@ function CheckInForm({ room, today, onClose, onDone }) {
   );
 }
 
-function RoomCard({ room, today, busy, canReserve, onTake, onArrive, onCheckOut, onReserve }) {
+function RoomCard({ room, today, busy, canReserve, canManage, onTake, onArrive, onCheckOut, onReserve, onEdit }) {
   const state = STATES[room.status];
   const next = room.upcoming.find((stay) => stay._id !== room.booking?.bookingId);
   return (
-    <article className={`content-card flex flex-col gap-3 border-l-4 !p-4 ${state.edge}`}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
+    <article className="content-card flex flex-col gap-3 !p-4">
+      <div className="flex items-start gap-3">
+        <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-gray-50">
+          {room.image ? (
+            <img src={room.image} alt="" loading="lazy" className="h-full w-full object-cover" />
+          ) : (
+            <BedDouble className="h-6 w-6 text-gray-300" aria-hidden="true" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
           <h3 className="text-base font-semibold text-gray-900">{room.name}</h3>
-          <p className="text-xs text-gray-500">{formatCurrency(room.rate)} a night</p>
+          <p className="text-sm text-gray-600">{formatCurrency(room.rate)} a night</p>
         </div>
         <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${state.badge}`}>
           <state.Icon className="h-3 w-3" /> {state.label}
@@ -157,6 +166,11 @@ function RoomCard({ room, today, busy, canReserve, onTake, onArrive, onCheckOut,
             <Plus className="h-3.5 w-3.5" /> Reserve
           </button>
         )}
+        {canManage && (
+          <button type="button" onClick={() => onEdit(room)} aria-label={`Edit ${room.name}`} className={`btn-action-secondary ${smallButton} ml-auto`}>
+            <Pencil className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Edit</span>
+          </button>
+        )}
       </div>
     </article>
   );
@@ -172,7 +186,12 @@ export default function HotelRoomsPage() {
   const [busyId, setBusyId] = useState("");
   const [taking, setTaking] = useState(null);
   const [reserving, setReserving] = useState(null);
+  // The room being changed, or {} for a new one
+  const [editing, setEditing] = useState(null);
+  const [savedCount, setSavedCount] = useState(0);
   const canReserve = hasPermission("hotel.reservations");
+  const canManage = hasPermission("hotel.products");
+  const canSeeSales = hasPermission("hotel.report");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -242,6 +261,8 @@ export default function HotelRoomsPage() {
         tone: "danger",
       });
     }
+    // The graph below has the new sale too
+    setSavedCount((current) => current + 1);
     load();
   };
 
@@ -252,6 +273,11 @@ export default function HotelRoomsPage() {
           <button type="button" onClick={load} disabled={loading} className="btn-action-secondary inline-flex items-center gap-2">
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
           </button>
+          {canManage && (
+            <button type="button" onClick={() => setEditing({})} className="btn-action-secondary inline-flex items-center gap-2">
+              <BedDouble className="h-4 w-4" /> Add room
+            </button>
+          )}
           {canReserve && (
             <button type="button" onClick={() => setReserving({ _id: "" })} className="btn-action-primary inline-flex items-center gap-2">
               <Plus className="h-4 w-4" /> New reservation
@@ -266,32 +292,27 @@ export default function HotelRoomsPage() {
             <Loader size="md" text="Loading the rooms..." />
           </div>
         ) : rooms.length === 0 ? (
-          <div className="content-card text-sm text-gray-700">
-            There are no rooms yet. Add each room as a product of type Room in{" "}
-            <Link href="/hotel/products" className="font-semibold text-sky-700 underline">
-              Hotel Products
-            </Link>
-            .
+          <div className="content-card flex flex-col items-center gap-3 py-10 text-center text-sm text-gray-600">
+            <BedDouble className="h-8 w-8 text-gray-300" />
+            <p>{canManage ? "There are no rooms yet. Add the first one." : "There are no rooms yet. An admin can add them here."}</p>
+            {canManage && (
+              <button type="button" onClick={() => setEditing({})} className="btn-action-primary inline-flex items-center gap-2">
+                <Plus className="h-4 w-4" /> Add room
+              </button>
+            )}
           </div>
         ) : (
           <>
-            <div className="flex flex-wrap gap-2">
-              {[
-                { key: "all", label: "All rooms", total: rooms.length },
-                ...Object.entries(STATES).map(([key, state]) => ({ key, label: state.label, total: count(key) })),
-              ].map((option) => (
-                <button
-                  key={option.key}
-                  type="button"
-                  onClick={() => setFilter(option.key)}
-                  aria-pressed={filter === option.key}
-                  className={`rounded-full px-3 py-1.5 text-sm font-semibold ${
-                    filter === option.key ? "bg-sky-700 text-white" : "bg-white text-gray-700 ring-1 ring-gray-200 hover:bg-sky-50"
-                  }`}
-                >
-                  {option.label} ({option.total})
-                </button>
-              ))}
+            <div className="content-card !p-4">
+              <Choices
+                label="Rooms to show"
+                options={[
+                  { key: "all", label: `All rooms (${rooms.length})` },
+                  ...Object.entries(STATES).map(([key, state]) => ({ key, label: `${state.label} (${count(key)})` })),
+                ]}
+                value={filter}
+                onChange={setFilter}
+              />
             </div>
 
             {data.withoutRoom.length > 0 && (
@@ -315,14 +336,18 @@ export default function HotelRoomsPage() {
                     today={data.today}
                     busy={busyId === room._id}
                     canReserve={canReserve}
+                    canManage={canManage}
                     onTake={setTaking}
                     onArrive={(entry) => change(entry, { action: "check-in" })}
                     onCheckOut={checkOut}
                     onReserve={setReserving}
+                    onEdit={setEditing}
                   />
                 ))}
               </div>
             )}
+
+            {canSeeSales && <HotelSales title="Room sales over time" roomsOnly refreshKey={savedCount} />}
           </>
         )}
       </div>
@@ -334,6 +359,17 @@ export default function HotelRoomsPage() {
           onClose={() => setTaking(null)}
           onDone={(message) => {
             setTaking(null);
+            toast({ title: "Rooms", message, tone: "success" });
+            load();
+          }}
+        />
+      )}
+      {editing && (
+        <RoomForm
+          room={editing._id ? editing : null}
+          onClose={() => setEditing(null)}
+          onSaved={({ message }) => {
+            setEditing(null);
             toast({ title: "Rooms", message, tone: "success" });
             load();
           }}

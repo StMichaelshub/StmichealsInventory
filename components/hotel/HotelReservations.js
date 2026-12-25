@@ -1,15 +1,17 @@
 /**
  * Hotel → Hotel Reservations: stays and lounge tables, and their status.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Plus, Search } from "lucide-react";
 import Loader from "@/components/Loader";
 import ReservationForm from "@/components/hotel/ReservationForm";
+import { PageHeader, Tile, stampDay } from "@/components/hotel/shared";
 import { apiClient } from "@/lib/api-client";
 import { formatCurrency } from "@/lib/format";
 
 const STATUS_OPTIONS = ["requested", "confirmed", "cancelled", "completed"];
+const statusLabel = (status) => status.charAt(0).toUpperCase() + status.slice(1);
 
 const NOTICE_CLASS = {
   success: "bg-green-50 border-green-200 text-green-700",
@@ -21,7 +23,7 @@ const STATUS_CLASS = {
   requested: "bg-cyan-100 text-cyan-700",
   confirmed: "bg-emerald-100 text-emerald-700",
   cancelled: "bg-red-100 text-red-700",
-  completed: "bg-slate-200 text-slate-700",
+  completed: "bg-gray-200 text-gray-700",
 };
 
 function normalizeString(value) {
@@ -38,7 +40,7 @@ function formatDate(value) {
     return String(value);
   }
 
-  return parsedValue.toISOString().slice(0, 10);
+  return stampDay(parsedValue);
 }
 
 function buildReservationDetail(reservation) {
@@ -75,7 +77,7 @@ function getRevenueBadgeState(reservation) {
     return {
       label: "N/A",
       detail: "Tracked only for stay bookings",
-      badgeClass: "bg-slate-100 text-slate-600",
+      badgeClass: "bg-gray-100 text-gray-600",
     };
   }
 
@@ -104,7 +106,7 @@ function getRevenueBadgeState(reservation) {
     return {
       label: "Not recorded",
       detail: "Cancelled stays do not count as completed revenue",
-      badgeClass: "bg-slate-100 text-slate-600",
+      badgeClass: "bg-gray-100 text-gray-600",
     };
   }
 
@@ -121,15 +123,6 @@ function getRevenueBadgeState(reservation) {
     detail: "Link this stay to a priced room product first",
     badgeClass: "bg-rose-100 text-rose-700",
   };
-}
-
-function SummaryCard({ title, value, tone = "text-slate-900" }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
-      <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-500">{title}</p>
-      <p className={`mt-3 text-3xl font-bold ${tone}`}>{value}</p>
-    </div>
-  );
 }
 
 export default function HotelReservationsPage() {
@@ -276,60 +269,38 @@ export default function HotelReservationsPage() {
     }
   }
 
-  const pageTitle = useMemo(() => {
-    if (typeFilter === "stay") {
-      return "Hotel stay requests";
-    }
-
-    if (typeFilter === "table") {
-      return "Lounge table reservations";
-    }
-
-    return "Hotel reservations";
-  }, [typeFilter]);
-
   return (
     <div className="page-container">
       <div className="page-content space-y-6">
-        <div className="page-header flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <h1 className="page-title">{pageTitle}</h1>
-            <p className="mt-2 text-sm text-slate-600">
-              Room and table reservations from the hotel website, and the ones taken by phone or at the desk.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            <Link href="/hotel/rooms" className="btn-action-secondary w-full text-center sm:w-auto">
-              Rooms
-            </Link>
-            <button
-              type="button"
-              onClick={() => setAdding(true)}
-              className="btn-action-primary inline-flex w-full items-center justify-center gap-2 sm:w-auto"
-            >
-              <Plus className="h-4 w-4" /> New reservation
-            </button>
-          </div>
-        </div>
+        <PageHeader title="Hotel Reservations" subtitle="Rooms and tables reserved on the hotel website, by phone or at the desk.">
+          <Link href="/hotel/rooms" className="btn-action-secondary inline-flex items-center">
+            Rooms
+          </Link>
+          <button type="button" onClick={() => setAdding(true)} className="btn-action-primary inline-flex items-center gap-2">
+            <Plus className="h-4 w-4" /> New reservation
+          </button>
+        </PageHeader>
 
         {message ? (
-          <div className={`rounded-2xl border px-4 py-3 text-sm ${NOTICE_CLASS[message.type] || NOTICE_CLASS.error}`}>
+          <div className={`rounded-xl border px-4 py-3 text-sm ${NOTICE_CLASS[message.type] || NOTICE_CLASS.error}`}>
             <p className="font-semibold">{message.title}</p>
             <p className="mt-1">{message.text}</p>
           </div>
         ) : null}
 
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
-          <SummaryCard title="Total" value={summary.total} />
-          <SummaryCard title="Stay Requests" value={summary.stay} tone="text-sky-700" />
-          <SummaryCard title="Table Requests" value={summary.table} tone="text-fuchsia-700" />
-          <SummaryCard title="Requested" value={summary.byStatus.requested} tone="text-cyan-700" />
-          <SummaryCard title="Confirmed" value={summary.byStatus.confirmed} tone="text-emerald-700" />
-          <SummaryCard title="Cancelled / Completed" value={summary.byStatus.cancelled + summary.byStatus.completed} tone="text-slate-700" />
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <Tile
+            label="Waiting for an answer"
+            value={summary.byStatus.requested}
+            hint={summary.byStatus.requested ? "Confirm or cancel them below" : undefined}
+            alert={summary.byStatus.requested > 0}
+          />
+          <Tile label="Confirmed" value={summary.byStatus.confirmed} hint="Not completed yet" />
+          <Tile label="Room stays" value={summary.stay} hint={`${summary.byStatus.completed} completed, ${summary.byStatus.cancelled} cancelled`} />
+          <Tile label="Lounge tables" value={summary.table} hint={`${summary.total} reservations in all`} />
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="content-card !p-4">
           <div className="grid gap-3 lg:grid-cols-[1.3fr_0.7fr_0.7fr]">
             <div className="search-input-wrapper max-w-none">
               <Search className="search-input-icon" />
@@ -360,7 +331,7 @@ export default function HotelReservationsPage() {
               <option value="all">All statuses</option>
               {STATUS_OPTIONS.map((status) => (
                 <option key={status} value={status}>
-                  {status}
+                  {statusLabel(status)}
                 </option>
               ))}
             </select>
@@ -368,25 +339,25 @@ export default function HotelReservationsPage() {
         </div>
 
         {initialLoad ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+          <div className="content-card text-center">
             <Loader size="md" text="Loading hotel reservations..." />
           </div>
         ) : (
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="content-card overflow-hidden !p-0">
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <thead className="bg-slate-50">
+              <table className="data-table">
+                <thead>
                   <tr>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-600">Reference</th>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-600">Guest</th>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-600">Reservation</th>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-600">Submitted</th>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-600">Status</th>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-600">Revenue</th>
-                    <th className="px-4 py-3 text-left font-semibold text-slate-600">Update</th>
+                    <th>Reference</th>
+                    <th>Guest</th>
+                    <th>Reservation</th>
+                    <th>Submitted</th>
+                    <th>Status</th>
+                    <th>Revenue</th>
+                    <th>Update</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
+                <tbody>
                   {loading ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-8 text-center">
@@ -395,7 +366,7 @@ export default function HotelReservationsPage() {
                     </tr>
                   ) : reservations.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                      <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
                         No hotel reservations matched the current filters.
                       </td>
                     </tr>
@@ -407,44 +378,44 @@ export default function HotelReservationsPage() {
                       const nextStatus = draftStatusById[reservation._id] || reservation.status;
 
                       return (
-                        <tr key={`${reservation.kind}-${reservation._id}`} className="align-top">
-                          <td className="px-4 py-4">
-                            <div className="font-semibold text-slate-900">{reservation.reference}</div>
-                            <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-semibold uppercase tracking-[0.16em] ${reservation.kind === "stay" ? "bg-sky-100 text-sky-700" : "bg-fuchsia-100 text-fuchsia-700"}`}>
+                        <tr key={`${reservation.kind}-${reservation._id}`}>
+                          <td>
+                            <div className="max-w-[130px] break-all text-xs text-gray-500">{reservation.reference}</div>
+                            <span className={`mt-2 inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${reservation.kind === "stay" ? "bg-sky-100 text-sky-700" : "bg-fuchsia-100 text-fuchsia-700"}`}>
                               {reservation.kind === "stay" ? "Stay" : "Table"}
                             </span>
                           </td>
-                          <td className="px-4 py-4">
-                            <p className="font-semibold text-slate-900">{reservation.guestName}</p>
-                            <p className="mt-1 text-slate-600">{reservation.email}</p>
-                            <p className="mt-1 text-slate-500">{reservation.phone}</p>
+                          <td>
+                            <p className="font-semibold text-gray-900">{reservation.guestName}</p>
+                            <p className="mt-1 text-gray-600">{reservation.email}</p>
+                            <p className="mt-1 text-gray-500">{reservation.phone}</p>
                           </td>
-                          <td className="px-4 py-4">
-                            <p className="font-semibold text-slate-900">{detail.label}</p>
-                            <p className="mt-1 text-slate-600">{detail.meta}</p>
-                            <p className="mt-1 text-slate-500">{detail.note}</p>
+                          <td>
+                            <p className="font-semibold text-gray-900">{detail.label}</p>
+                            <p className="mt-1 text-gray-600">{detail.meta}</p>
+                            <p className="mt-1 text-gray-500">{detail.note}</p>
                             {reservation.preferredArrivalTime ? (
-                              <p className="mt-2 text-xs text-slate-500">Arrival: {reservation.preferredArrivalTime}</p>
+                              <p className="mt-2 text-xs text-gray-500">Arrival: {reservation.preferredArrivalTime}</p>
                             ) : null}
                             {reservation.specialRequests ? (
-                              <p className="mt-2 text-xs text-slate-500">Notes: {reservation.specialRequests}</p>
+                              <p className="mt-2 text-xs text-gray-500">Notes: {reservation.specialRequests}</p>
                             ) : null}
                           </td>
-                          <td className="px-4 py-4 text-slate-600">{formatDate(reservation.createdAt)}</td>
-                          <td className="px-4 py-4">
-                            <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold uppercase tracking-[0.16em] ${STATUS_CLASS[reservation.status] || STATUS_CLASS.requested}`}>
-                              {reservation.status}
+                          <td className="whitespace-nowrap">{formatDate(reservation.createdAt)}</td>
+                          <td>
+                            <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_CLASS[reservation.status] || STATUS_CLASS.requested}`}>
+                              {statusLabel(reservation.status)}
                             </span>
                           </td>
-                          <td className="px-4 py-4">
+                          <td>
                             <div className="flex min-w-[210px] flex-col gap-2">
-                              <span className={`inline-flex w-fit rounded-full px-2.5 py-1 text-xs font-semibold uppercase tracking-[0.16em] ${revenueState.badgeClass}`}>
+                              <span className={`inline-flex w-fit rounded-full px-2.5 py-0.5 text-xs font-semibold ${revenueState.badgeClass}`}>
                                 {revenueState.label}
                               </span>
-                              <p className="text-xs text-slate-500">{revenueState.detail}</p>
+                              <p className="text-xs text-gray-500">{revenueState.detail}</p>
                             </div>
                           </td>
-                          <td className="px-4 py-4">
+                          <td>
                             <div className="flex min-w-[190px] flex-col gap-2">
                               <select
                                 className="form-select"
@@ -459,7 +430,7 @@ export default function HotelReservationsPage() {
                               >
                                 {STATUS_OPTIONS.map((status) => (
                                   <option key={status} value={status}>
-                                    {status}
+                                    {statusLabel(status)}
                                   </option>
                                 ))}
                               </select>
@@ -467,7 +438,7 @@ export default function HotelReservationsPage() {
                                 type="button"
                                 onClick={() => handleStatusSave(reservation)}
                                 disabled={isBusy || nextStatus === reservation.status}
-                                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+                                className="btn-action-primary !py-2 disabled:cursor-not-allowed disabled:opacity-40"
                               >
                                 {isBusy ? "Saving..." : "Save status"}
                               </button>
@@ -481,14 +452,14 @@ export default function HotelReservationsPage() {
               </table>
             </div>
 
-            <div className="flex flex-col gap-3 border-t border-slate-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-slate-500">Page {currentPage} of {totalPages}</p>
+            <div className="flex flex-col gap-3 border-t border-gray-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm text-gray-500">Page {currentPage} of {totalPages}</p>
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => setCurrentPage((currentValue) => Math.max(1, currentValue - 1))}
                   disabled={currentPage <= 1 || loading}
-                  className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="btn-action-secondary disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Previous
                 </button>
@@ -496,7 +467,7 @@ export default function HotelReservationsPage() {
                   type="button"
                   onClick={() => setCurrentPage((currentValue) => Math.min(totalPages, currentValue + 1))}
                   disabled={currentPage >= totalPages || loading}
-                  className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="btn-action-secondary disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Next
                 </button>

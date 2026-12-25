@@ -1,5 +1,5 @@
 /**
- * GET /api/hotel/report?from=YYYY-MM-DD&to=YYYY-MM-DD
+ * GET /api/hotel/report?from=YYYY-MM-DD&to=YYYY-MM-DD&by=hour|day|week|month
  * The hotel report; the figures are worked out in lib (lib/hotelReport).
  */
 import { mongooseConnect } from "@/lib/mongodb";
@@ -13,7 +13,7 @@ export default async function handler(req, res) {
 
   try {
     await mongooseConnect();
-    const report = await buildHotelReport({ from: req.query.from, to: req.query.to });
+    const report = await buildHotelReport({ from: req.query.from, to: req.query.to, by: req.query.by, compare: true });
     return res.status(200).json({ success: true, ...report });
   } catch (error) {
     if (error.status === 400) return res.status(400).json({ success: false, message: error.message });

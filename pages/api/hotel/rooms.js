@@ -5,15 +5,21 @@
  *         "check-in"   guestName, guestPhone, checkOutDate, notes, or bookingId of a confirmed stay
  *         "reserve"    the same, for a guest who hasn't arrived
  *         "check-out"  frees the room
+ *         "create"     adds a room: name, price, description, images, properties
+ * PUT   { roomId, name, price, description, images, properties }   changes a room's details
+ *
+ * Adding and changing rooms needs the Hotel Products permission, like it does there.
  *
  * The room's state is kept on the product (roomStatus, currentBooking), where the tills and the
  * website read it.
  */
 import mongoose from "mongoose";
 import { mongooseConnect } from "@/lib/mongodb";
-import { authMiddleware, isStaff } from "@/lib/auth-middleware";
+import { authMiddleware, isStaff, userHasPermission } from "@/lib/auth-middleware";
 import { BOOKING_SOURCE_PREFIX, checkOutAt, describeRoom, findRooms, findStayConflict, isDateKey, stayDate, stayKey, text } from "@/lib/hotel";
 import { getTodayDateKey } from "@/lib/dateFilter";
+import { removeImagesIfUnused, removedImageUrls } from "@/lib/imageCleanup";
+import { createRoom, updateRoom } from "@/lib/roomDetails";
 import HotelBooking from "@/models/HotelBooking";
 import Product from "@/models/Product";
 
@@ -41,13 +47,40 @@ async function listRooms(res) {
   const stays = bookings.map(nextStay);
   // Bookings made on the website before a room was linked only carry its name
   const belongsTo = (stay, room) => (stay.roomId ? stay.roomId === room._id : stay.roomName.toLowerCase() === room.name.toLowerCase());
-  const described = rooms.map((room) => describeRoom(room));
+  const described = rooms.map((room) => ({
+    ...describeRoom(room),
+    description: room.description || "",
+    images: (room.images || []).map(({ full, thumb }) => ({ full, thumb })),
+    properties: room.properties || [],
+  }));
   return res.status(200).json({
     success: true,
     today,
     rooms: described.map((room) => ({ ...room, upcoming: stays.filter((stay) => belongsTo(stay, room)) })),
     withoutRoom: stays.filter((stay) => !described.some((room) => belongsTo(stay, room))),
   });
+}
+
+const canManageRooms = (req) => ["hotel.products", "manage.products"].some((permission) => userHasPermission(req.user, permission));
+
+async function saveRoomDetails(req, res) {
+  const refuse = (message, code = 400) => res.status(code).json({ success: false, message });
+  if (!canManageRooms(req)) return refuse("Only an admin, or someone with the Hotel Products permission, can add or change rooms.", 403);
+
+  if (req.method === "POST") {
+    const room = await createRoom(req.body);
+    return res.status(201).json({ success: true, message: `${room.name} is added.`, room: describeRoom(room) });
+  }
+
+  const { roomId } = req.body || {};
+  const before = mongoose.Types.ObjectId.isValid(String(roomId || ""))
+    ? await Product.findOne({ _id: roomId, productType: "room", isArchived: { $ne: true } }).lean()
+    : null;
+  if (!before) return refuse("That room wasn't found.", 404);
+  const room = await updateRoom(before, req.body);
+  // Pictures taken off the room leave the bucket, once the room no longer has them
+  await removeImagesIfUnused(removedImageUrls(before.images, room.images), { label: "Room edit" });
+  return res.status(200).json({ success: true, message: `${room.name} is saved.`, room: describeRoom(room) });
 }
 
 async function changeRoom(req, res) {
@@ -152,9 +185,11 @@ export default async function handler(req, res) {
   try {
     await mongooseConnect();
     if (req.method === "GET") return await listRooms(res);
+    if (req.method === "PUT" || (req.method === "POST" && req.body?.action === "create")) return await saveRoomDetails(req, res);
     if (req.method === "POST") return await changeRoom(req, res);
     return res.status(405).json({ success: false, message: "Method not allowed" });
   } catch (error) {
+    if (error.status) return res.status(error.status).json({ success: false, message: error.message });
     console.error("Hotel rooms error:", error);
     return res.status(500).json({ success: false, message: "The rooms could not be loaded or changed. Please try again." });
   }

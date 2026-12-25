@@ -1,27 +1,33 @@
 /**
  * Hotel → Overview: the hotel today. Who arrives and leaves, which rooms are free, what is waiting for
- * an answer, and, for those allowed to see it, this month's sales.
+ * an answer, and, for those allowed to see it, sales over a chosen period.
  */
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, BellRing, LogIn, LogOut, Plus, RefreshCw } from "lucide-react";
+import { ArrowRight, BarChart3, BedDouble, BellRing, CalendarCheck, CalendarDays, LogIn, LogOut, Package, Plus, RefreshCw, Users } from "lucide-react";
 import Loader from "@/components/Loader";
 import ReservationForm from "@/components/hotel/ReservationForm";
+import HotelSales from "@/components/hotel/SalesTrend";
 import { useDialog } from "@/components/DialogProvider";
-import { LoadError, PageHeader, TakingsChart, Tile, callHotelApi, percent, plural, shortDay } from "@/components/hotel/shared";
+import { LoadError, PageHeader, Panel, Tile, callHotelApi, plural, shortDay } from "@/components/hotel/shared";
 import { useAuth } from "@/lib/useAuth";
 import { HOTEL_PAGES } from "@/lib/hotelPages";
 import { getTodayDateKey } from "@/lib/dateFilter";
-import { formatCurrency, formatNumber } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
+
+const PAGE_ICONS = {
+  "/hotel/reservations": CalendarCheck,
+  "/hotel/rooms": BedDouble,
+  "/hotel/products": Package,
+  "/hotel/guests": Users,
+  "/hotel/report": BarChart3,
+};
 
 function GuestList({ title, Icon, guests, empty }) {
   return (
-    <section className="content-card">
-      <h2 className="mb-3 flex items-center gap-2 text-base font-semibold text-gray-900">
-        <Icon className="h-4 w-4 text-sky-700" /> {title} ({guests.length})
-      </h2>
+    <Panel title={title} Icon={Icon} bodyClassName="px-5 py-3">
       {guests.length === 0 ? (
-        <p className="text-sm text-gray-500">{empty}</p>
+        <p className="py-2 text-sm text-gray-500">{empty}</p>
       ) : (
         <ul className="divide-y divide-gray-100">
           {guests.map((guest) => (
@@ -30,6 +36,7 @@ function GuestList({ title, Icon, guests, empty }) {
                 <span className="block font-medium text-gray-900">{guest.name}</span>
                 <span className="block text-xs text-gray-500">{guest.detail}</span>
               </span>
+              {guest.day && <span className="shrink-0 text-gray-600">{guest.day}</span>}
               {guest.phone && (
                 <a href={`tel:${guest.phone}`} className="shrink-0 text-sky-700">
                   {guest.phone}
@@ -39,7 +46,7 @@ function GuestList({ title, Icon, guests, empty }) {
           ))}
         </ul>
       )}
-    </section>
+    </Panel>
   );
 }
 
@@ -50,7 +57,7 @@ export default function HotelOverviewPage() {
   const canSeeSales = hasPermission("hotel.report");
   const canReserve = hasPermission("hotel.reservations");
   const [data, setData] = useState(null);
-  const [report, setReport] = useState(null);
+  const [loads, setLoads] = useState(0);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [reserving, setReserving] = useState(false);
@@ -58,19 +65,14 @@ export default function HotelOverviewPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [rooms, month] = await Promise.all([
-        callHotelApi("/api/hotel/rooms"),
-        canSeeSales ? callHotelApi(`/api/hotel/report?from=${today.slice(0, 8)}01&to=${today}`).catch(() => null) : null,
-      ]);
-      setData(rooms);
-      setReport(month);
+      setData(await callHotelApi("/api/hotel/rooms"));
       setError("");
     } catch (loadError) {
       setError(loadError.message);
     } finally {
       setLoading(false);
     }
-  }, [canSeeSales, today]);
+  }, []);
 
   useEffect(() => {
     load();
@@ -118,14 +120,23 @@ export default function HotelOverviewPage() {
   const coming = stays
     .filter((stay) => stay.status === "confirmed" && stay.checkIn > today)
     .sort((a, b) => a.checkIn.localeCompare(b.checkIn))
-    .slice(0, 6);
+    .slice(0, 6)
+    .map((stay) => ({ key: stay._id, name: stay.guestName, detail: stay.roomName || "No room chosen", day: shortDay(stay.checkIn) }));
   const links = HOTEL_PAGES.filter((page) => page.href !== "/hotel" && page.permissions.some((permission) => hasPermission(permission)));
 
   return (
     <div className="page-container">
       <div className="page-content space-y-6">
         <PageHeader title="Hotel" subtitle={`Today, ${shortDay(today)}`}>
-          <button type="button" onClick={load} disabled={loading} className="btn-action-secondary inline-flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              load();
+              setLoads(loads + 1);
+            }}
+            disabled={loading}
+            className="btn-action-secondary inline-flex items-center gap-2"
+          >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
           </button>
           {canReserve && (
@@ -134,6 +145,24 @@ export default function HotelOverviewPage() {
             </button>
           )}
         </PageHeader>
+
+        {/* On a phone the menu has these, so today's figures come first */}
+        <nav aria-label="Hotel pages" className="hidden gap-3 sm:grid sm:grid-cols-2 lg:grid-cols-5">
+          {links.map((page) => {
+            const Icon = PAGE_ICONS[page.href] || ArrowRight;
+            return (
+              <Link key={page.href} href={page.href} className="content-card group flex items-center justify-between gap-2 !p-4 hover:bg-gray-50">
+                <span className="flex items-center gap-3 text-sm font-semibold text-gray-900">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-gray-200 bg-gray-50 text-gray-700">
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  {page.label.replace(/^Hotel /, "")}
+                </span>
+                <ArrowRight className="h-4 w-4 shrink-0 text-gray-400 transition group-hover:translate-x-0.5" />
+              </Link>
+            );
+          })}
+        </nav>
 
         {requests.length > 0 && (
           <Link
@@ -148,9 +177,9 @@ export default function HotelOverviewPage() {
         )}
 
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Tile label="Free rooms" value={`${count("available")} of ${rooms.length}`} />
+          <Tile label="Free rooms" value={`${count("available")} of ${rooms.length}`} hint="Ready for a guest" />
           <Tile label="Occupied" value={formatNumber(count("occupied"))} hint={rooms.length ? `${Math.round((count("occupied") / rooms.length) * 100)}% of rooms` : undefined} />
-          <Tile label="Held for a guest" value={formatNumber(count("reserved"))} />
+          <Tile label="Held for a guest" value={formatNumber(count("reserved"))} hint="Reserved, not here yet" />
           <Tile
             label="Past check-out time"
             value={formatNumber(rooms.filter((room) => room.overdue).length)}
@@ -160,55 +189,12 @@ export default function HotelOverviewPage() {
         </div>
 
         <div className="grid gap-4 lg:grid-cols-3">
-          <GuestList title="Arriving" Icon={LogIn} guests={arrivals} empty="Nobody is due to arrive today." />
-          <GuestList title="Leaving today" Icon={LogOut} guests={leaving} empty="Nobody is due to leave today." />
-          <section className="content-card">
-            <h2 className="mb-3 text-base font-semibold text-gray-900">Coming up</h2>
-            {coming.length === 0 ? (
-              <p className="text-sm text-gray-500">No confirmed stays after today.</p>
-            ) : (
-              <ul className="divide-y divide-gray-100">
-                {coming.map((stay) => (
-                  <li key={stay._id} className="flex justify-between gap-3 py-2 text-sm">
-                    <span className="min-w-0">
-                      <span className="block font-medium text-gray-900">{stay.guestName}</span>
-                      <span className="block text-xs text-gray-500">{stay.roomName || "No room chosen"}</span>
-                    </span>
-                    <span className="shrink-0 text-gray-600">{shortDay(stay.checkIn)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <GuestList title={`Arriving (${arrivals.length})`} Icon={LogIn} guests={arrivals} empty="Nobody is due to arrive today." />
+          <GuestList title={`Leaving today (${leaving.length})`} Icon={LogOut} guests={leaving} empty="Nobody is due to leave today." />
+          <GuestList title="Coming up" Icon={CalendarDays} guests={coming} empty="No confirmed stays after today." />
         </div>
 
-        {report && (
-          <section className="content-card">
-            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-base font-semibold text-gray-900">Sales this month</h2>
-              <Link href="/hotel/report" className="text-sm font-semibold text-sky-700 hover:underline">
-                Open the full report
-              </Link>
-            </div>
-            <p className="mb-3 text-sm text-gray-600">
-              <span className="text-xl font-bold text-gray-900">{formatCurrency(report.totals.revenue)}</span> · rooms {formatCurrency(report.totals.roomRevenue)} ·
-              food, drinks and other {formatCurrency(report.totals.otherRevenue)} · rooms filled {percent(report.totals.occupancy)}
-            </p>
-            {report.totals.revenue > 0 ? (
-              <TakingsChart daily={report.daily} className="h-56" />
-            ) : (
-              <p className="py-6 text-center text-sm text-gray-500">No hotel sales yet this month.</p>
-            )}
-          </section>
-        )}
-
-        <nav aria-label="Hotel pages" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {links.map((page) => (
-            <Link key={page.href} href={page.href} className="content-card flex items-center justify-between !p-4 font-semibold text-gray-900 hover:bg-gray-50">
-              {page.label} <ArrowRight className="h-4 w-4 text-gray-400" />
-            </Link>
-          ))}
-        </nav>
+        {canSeeSales && <HotelSales refreshKey={loads} />}
       </div>
 
       {reserving && (
