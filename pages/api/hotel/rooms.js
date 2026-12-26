@@ -16,12 +16,18 @@
 import mongoose from "mongoose";
 import { mongooseConnect } from "@/lib/mongodb";
 import { authMiddleware, isStaff, userHasPermission } from "@/lib/auth-middleware";
-import { BOOKING_SOURCE_PREFIX, checkOutAt, describeRoom, findRooms, findStayConflict, isDateKey, stayDate, stayKey, text } from "@/lib/hotel";
+import { BOOKING_SOURCE_PREFIX, checkOutAt, describeRoom, findRooms, findStayConflict, isDateKey, money, paidAtTill, stayDate, stayKey, text } from "@/lib/hotel";
 import { getTodayDateKey } from "@/lib/dateFilter";
 import { removeImagesIfUnused, removedImageUrls } from "@/lib/imageCleanup";
 import { createRoom, updateRoom } from "@/lib/roomDetails";
 import HotelBooking from "@/models/HotelBooking";
 import Product from "@/models/Product";
+
+const nightsNotPaid = (stay) => Math.max(0, (Number(stay.nights) || 1) - paidAtTill(stay).nights);
+
+/** The guest's stay says they are in, so the tills count them as in the room too. */
+const markArrived = (bookingId) =>
+  bookingId ? HotelBooking.updateOne({ _id: bookingId, arrivedAt: null }, { $set: { arrivedAt: new Date() } }) : null;
 
 const nextStay = (booking) => ({
   _id: String(booking._id),
@@ -34,6 +40,9 @@ const nextStay = (booking) => ({
   checkOut: stayKey(booking.checkOutDate),
   nights: booking.nights,
   totalAmount: booking.totalAmount || 0,
+  rate: booking.roomRate || 0,
+  paidAtTill: paidAtTill(booking).amount,
+  nightsNotPaid: nightsNotPaid(booking),
 });
 
 async function listRooms(res) {
@@ -93,8 +102,16 @@ async function changeRoom(req, res) {
 
   if (action === "check-out") {
     if (state.status === "available") return refuse(`${room.name} is already free.`, 409);
+    const stayId = state.status === "occupied" ? state.booking?.bookingId || "" : "";
+    const stay = mongoose.Types.ObjectId.isValid(stayId) ? await HotelBooking.findById(stayId).lean() : null;
     await Product.updateOne({ _id: room._id }, { $set: { roomStatus: "available", currentBooking: null } });
-    return res.status(200).json({ success: true, message: `${room.name} is free again.`, bookingId: state.booking?.bookingId || "" });
+    await markArrived(stay?._id);
+    // Paid for at the till: nothing left to record, so the stay is finished
+    if (stay?.status === "confirmed" && nightsNotPaid(stay) === 0) {
+      await HotelBooking.updateOne({ _id: stay._id }, { $set: { status: "completed", completedAt: new Date() } });
+      return res.status(200).json({ success: true, message: `${room.name} is free again. The stay was paid for at the till.`, bookingId: "" });
+    }
+    return res.status(200).json({ success: true, message: `${room.name} is free again.`, bookingId: stay?.status === "confirmed" ? stayId : "" });
   }
 
   if (!["check-in", "reserve"].includes(action)) return refuse("Unknown action.");
@@ -108,6 +125,7 @@ async function changeRoom(req, res) {
       { $set: { roomStatus, "currentBooking.checkInAt": new Date(), "currentBooking.updatedAt": new Date() } }
     );
     if (!updated.modifiedCount) return refuse("The room has just been changed. Refresh and try again.", 409);
+    await markArrived(state.booking?.bookingId);
     return res.status(200).json({ success: true, message: `${state.booking?.guestName || "The guest"} is checked in to ${room.name}.` });
   }
   if (state.status !== "available" && !state.overdue) {
@@ -171,6 +189,7 @@ async function changeRoom(req, res) {
     }
   );
   if (!updated.modifiedCount) return refuse("The room has just been changed. Refresh and try again.", 409);
+  if (action === "check-in") await markArrived(bookingId);
   return res.status(200).json({
     success: true,
     message: `${guest.guestName} ${action === "check-in" ? "is checked in to" : "has"} ${room.name}${action === "check-in" ? "" : " reserved"}.`,

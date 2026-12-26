@@ -107,51 +107,15 @@ export default function Sidebar() {
     }
   };
 
-  // Auto-open menu based on active pathname ONLY if desktop and menu was not just closed
+  // A menu opens only when it is clicked, because it covers the page. The group the page is in is
+  // already open inside it.
   useEffect(() => {
-    if (isMobile) return; // Don't auto-open on mobile
-    
-    if (pathname.startsWith("/setup")) {
-      setOpenMenu("setup");
-      setOpenSubMenu(null);
-    } else if (onManage) {
-      setOpenMenu("manage");
-      // Auto-open staff sub-menu if on a staff page
-      if (pathname.startsWith("/manage/staff")) {
-        setOpenSubMenu("staff-menu");
-      } else if (pathname.startsWith("/manage/vendors") || pathname.startsWith("/manage/purchase-orders")) {
-        setOpenSubMenu("procurement-menu");
-      } else {
-        setOpenSubMenu(null);
-      }
-    } else if (pathname.startsWith("/stock")) {
-      setOpenMenu("stock");
-      setOpenSubMenu(null);
-    } else if (onHotel) {
-      setOpenMenu("hotel");
-      setOpenSubMenu(null);
-    } else if (pathname.startsWith("/reporting")) {
-      setOpenMenu("reporting");
-      // Auto-open sub-menus based on specific reporting paths
-      if (pathname.startsWith("/reporting/sales-report")) {
-        setOpenSubMenu("sales-report");
-      } else {
-        setOpenSubMenu(null);
-      }
-    } else if (pathname.startsWith("/expenses")) {
-      setOpenMenu("expenses");
-      setOpenSubMenu(null);
-    } else if (pathname.startsWith("/accounting")) {
-      setOpenMenu("accounting");
-      setOpenSubMenu(null);
-    } else if (pathname === "/till") {
-      setOpenMenu("till");
-      setOpenSubMenu(null);
-    } else if (pathname.startsWith("/support")) {
-      setOpenMenu("support");
-      setOpenSubMenu(null);
-    }
-  }, [pathname, isMobile, onManage, onHotel]);
+    if (isMobile) return;
+    if (pathname.startsWith("/manage/staff")) setOpenSubMenu("staff-menu");
+    else if (pathname.startsWith("/manage/vendors") || pathname.startsWith("/manage/purchase-orders")) setOpenSubMenu("procurement-menu");
+    else if (pathname.startsWith("/reporting/sales-report")) setOpenSubMenu("sales-report");
+    else setOpenSubMenu(null);
+  }, [pathname, isMobile]);
 
   useEffect(() => {
     const handleStart = () => setLoading(true);

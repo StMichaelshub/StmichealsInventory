@@ -101,6 +101,7 @@ function CheckInForm({ room, today, onClose, onDone }) {
 function RoomCard({ room, today, busy, canReserve, canManage, onTake, onArrive, onCheckOut, onReserve, onEdit }) {
   const state = STATES[room.status];
   const next = room.upcoming.find((stay) => stay._id !== room.booking?.bookingId);
+  const own = room.upcoming.find((stay) => stay._id === room.booking?.bookingId);
   return (
     <article className="content-card flex flex-col gap-3 !p-4">
       <div className="flex items-start gap-3">
@@ -132,7 +133,11 @@ function RoomCard({ room, today, busy, canReserve, canManage, onTake, onArrive, 
             {room.overdue ? "Was due out " : "Until "}
             {stampDay(room.booking.checkOutAt) || "no date entered"}
           </p>
-          {room.booking.soldOnTill && <p className="text-xs text-gray-500">Paid at the till</p>}
+          {(room.booking.soldOnTill || own?.paidAtTill > 0) && (
+            <p className="text-xs text-gray-500">
+              {own?.nightsNotPaid > 0 ? `${formatCurrency(own.paidAtTill)} paid at the till, ${plural(own.nightsNotPaid, "night")} to pay` : "Paid at the till"}
+            </p>
+          )}
           {room.booking.notes && <p className="mt-1 text-xs text-gray-500">{room.booking.notes}</p>}
         </div>
       )}
@@ -243,9 +248,10 @@ export default function HotelRoomsPage() {
     if (!result || !leaving || !result.bookingId || !canReserve) return;
 
     const stay = room.upcoming.find((entry) => entry._id === result.bookingId);
+    const amount = !stay ? "the room's price" : formatCurrency(stay.paidAtTill > 0 ? stay.nightsNotPaid * (stay.rate || room.rate) : stay.totalAmount);
     const record = await confirm({
       title: "Record the payment for this stay?",
-      message: `This marks ${guestName}'s reservation completed and adds ${stay ? formatCurrency(stay.totalAmount) : "the room's price"} to hotel sales. Choose No if it was already paid at the till.`,
+      message: `This marks ${guestName}'s reservation completed and adds ${amount} to hotel sales. Choose No if it was already paid at the till.`,
       confirmLabel: "Yes, record it",
       cancelLabel: "No",
       tone: "info",

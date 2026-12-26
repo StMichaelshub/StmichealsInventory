@@ -1,11 +1,13 @@
 /**
  * The AI's write-up of a period, beside the figures it was written from.
- * `compact` is the dashboard's version: the write-up and a link to the rest.
+ * `compact` is the dashboard's version: the write-up alone. "View more" opens the products and other
+ * figures in both.
  */
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronDown, RefreshCw } from "lucide-react";
 import AIMark from "@/components/ai/AIMark";
+import SummaryDetails from "@/components/ai/SummaryDetails";
 import { formatCurrency } from "@/lib/format";
 import { PERIOD_LABELS } from "@/lib/periods";
 
@@ -62,9 +64,51 @@ function keyFigures(figures) {
   return rows;
 }
 
+/**
+ * The figures "View more" shows: the ones that came with the write-up, else fetched when it is opened
+ * (the dashboard's card is sent without them to stay quick). Fetching them never asks the AI.
+ */
+function useDetails(period, open, given) {
+  const [fetched, setFetched] = useState({ period: "", figures: null, error: "" });
+  const needed = open && !given && !(fetched.period === period && fetched.figures);
+  useEffect(() => {
+    if (!needed) return undefined;
+    let current = true;
+    aiRequest(`/api/ai/summary?period=${period}&figures=only`)
+      .then((data) => current && setFetched({ period, figures: data.figures, error: "" }))
+      .catch((error) => current && setFetched({ period, figures: null, error: error.message }));
+    return () => {
+      current = false;
+    };
+  }, [needed, period]);
+  if (given) return { figures: given, error: "" };
+  return fetched.period === period ? fetched : { figures: null, error: "" };
+}
+
+function MoreButton({ open, onClick }) {
+  return (
+    <button type="button" onClick={onClick} aria-expanded={open} className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-violet-700 hover:underline">
+      {open ? "View less" : "View more"}
+      <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+    </button>
+  );
+}
+
+function Details({ figures, error }) {
+  if (figures) return <SummaryDetails figures={figures} />;
+  if (error) return <p className="text-sm text-red-700">{error}</p>;
+  return (
+    <div className="grid gap-4 lg:grid-cols-2" aria-label="Loading">
+      <div className="h-40 animate-pulse rounded-lg bg-gray-100" />
+      <div className="h-40 animate-pulse rounded-lg bg-gray-100" />
+    </div>
+  );
+}
+
 export default function SummaryPanel({ period: fixedPeriod, compact = false, onEngineProblem, isAdmin = false }) {
   const [period, setPeriod] = useState(fixedPeriod || "today");
   const [state, setState] = useState({ loading: true, data: null, error: "" });
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     if (fixedPeriod) setPeriod(fixedPeriod);
@@ -92,18 +136,32 @@ export default function SummaryPanel({ period: fixedPeriod, compact = false, onE
   const { data, loading, error } = state;
   const insight = data?.insight;
   const figures = keyFigures(data?.figures);
+  // While another period is loading, its own figures aren't here yet
+  const details = useDetails(period, open, !loading && data?.period === period ? data?.figures : null);
+  const moreButton = <MoreButton open={open} onClick={() => setOpen(!open)} />;
+
+  // The dashboard's card is short until it is opened
+  const brief = compact && !open;
 
   // On the dashboard, an AI that isn't set up is only worth a line, and only for an admin
   if (compact && !loading && !insight && (data?.error || error)) {
     if (!isAdmin) return null;
     return (
-      <p className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-xs text-gray-600">
-        <AIMark size={20} />
-        No AI summary: {data?.error || error}{" "}
-        <Link href="/support/ai-assistant" className="font-semibold text-violet-700 hover:underline">
-          AI Assistant
-        </Link>
-      </p>
+      <section className="space-y-4 rounded-lg border border-gray-200 bg-white px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p className="flex min-w-0 flex-1 items-center gap-2 text-xs text-gray-600">
+            <AIMark size={20} />
+            <span>
+              No AI summary: {data?.error || error}{" "}
+              <Link href="/support/ai-assistant" className="font-semibold text-violet-700 hover:underline">
+                AI Assistant
+              </Link>
+            </span>
+          </p>
+          {moreButton}
+        </div>
+        {open && <Details {...details} />}
+      </section>
     );
   }
 
@@ -157,12 +215,14 @@ export default function SummaryPanel({ period: fixedPeriod, compact = false, onE
           )}
           {insight && (
             <div className={`grid gap-5 ${compact ? "md:grid-cols-2" : "md:grid-cols-2 xl:grid-cols-4"}`}>
-              <List title="Went well" items={compact ? insight.highlights?.slice(0, 3) : insight.highlights} marker="●" tone="text-emerald-600" />
-              <List title="Watch out for" items={compact ? insight.risks?.slice(0, 3) : insight.risks} marker="▲" tone="text-red-600" />
-              {!compact && <List title="Opportunities" items={insight.opportunities} marker="◆" tone="text-sky-600" />}
-              {!compact && <List title="What to do" items={insight.recommendations} marker="number" tone="text-violet-700" />}
+              <List title="Went well" items={brief ? insight.highlights?.slice(0, 3) : insight.highlights} marker="●" tone="text-emerald-600" />
+              <List title="Watch out for" items={brief ? insight.risks?.slice(0, 3) : insight.risks} marker="▲" tone="text-red-600" />
+              {!brief && <List title="Opportunities" items={insight.opportunities} marker="◆" tone="text-sky-600" />}
+              {!brief && <List title="What to do" items={insight.recommendations} marker="number" tone="text-violet-700" />}
             </div>
           )}
+          {open && <Details {...details} />}
+          {moreButton}
           <p className="text-xs text-gray-500">
             {insight?.generatedAt ? `Written ${new Date(insight.generatedAt).toLocaleString("en-NG")}${data?.cached ? " (saved)" : ""}. ` : ""}
             Worked out from the app&apos;s own figures{compact ? " for every site" : ""}; the AI only writes about them.

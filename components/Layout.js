@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import { Inter } from "next/font/google";
 import { useRouter } from "next/router";
 import { useAuth } from "@/lib/useAuth";
@@ -68,7 +69,24 @@ function getRequiredPermission(pathname) {
   return null; // No permission required (home, etc.)
 }
 
-export default function Layout({ children, title = "Dashboard" }) {
+// Set for everything inside the frame, so a page that wraps itself in <Layout> again adds nothing
+const InsideLayout = createContext(false);
+
+/**
+ * The app's frame: the top bar, and the menu (a sidebar on a computer, the Menu button on a phone).
+ * _app.js puts it around every page. Many pages also wrap themselves in <Layout>; that second one
+ * only passes its content through, so the menu is loaded once.
+ */
+export default function Layout({ children }) {
+  if (useContext(InsideLayout)) return children;
+  return (
+    <InsideLayout.Provider value={true}>
+      <Frame>{children}</Frame>
+    </InsideLayout.Provider>
+  );
+}
+
+function Frame({ children }) {
   const router = useRouter();
   const { user, token, loading, isAuthenticated, isAdmin, hasPermission, getFirstAccessiblePage, logout } = useAuth();
   const accessiblePath = getFirstAccessiblePage() || "/";

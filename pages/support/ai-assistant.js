@@ -4,7 +4,6 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, ShieldCheck } from "lucide-react";
-import AIMark from "@/components/ai/AIMark";
 import AskPanel from "@/components/ai/AskPanel";
 import SummaryPanel, { aiRequest } from "@/components/ai/SummaryPanel";
 import AdviceCenter from "@/components/ai/AdviceCenter";
@@ -46,12 +45,9 @@ export default function AIAssistantPage() {
     <div className="page-container">
       <div className="page-content space-y-6">
         <div className="page-header">
-          <div className="flex items-center gap-3">
-            <AIMark size={44} />
-            <div>
-              <h1 className="page-title">AI Assistant</h1>
-              <p className="page-subtitle">Questions about the business or the app, a summary of how things are going, and advice for each location.</p>
-            </div>
+          <div>
+            <h1 className="page-title">AI Assistant</h1>
+            <p className="page-subtitle">Questions about the business or the app, a summary of how things are going, and advice for each location.</p>
           </div>
         </div>
 

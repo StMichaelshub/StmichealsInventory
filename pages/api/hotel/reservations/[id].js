@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { mongooseConnect } from "@/lib/mongodb";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
-import { BOOKING_SOURCE_PREFIX } from "@/lib/hotel";
+import { BOOKING_SOURCE_PREFIX, paidAtTill } from "@/lib/hotel";
 import { sendReservationStatusEmail, serializeStayReservation, serializeTableReservation } from "@/lib/hotelReservations";
 import HotelBooking from "@/models/HotelBooking";
 import HotelTableReservation from "@/models/HotelTableReservation";
@@ -118,10 +118,21 @@ async function syncStayBookingTransaction({ reservation, status, user }) {
     };
   }
 
+  // Nights paid for at a till are in its sales already, so only the rest is recorded here
+  const till = paidAtTill(reservation);
+  const nightsLeft = Math.max(0, Math.round(toSafeNumber(reservation.nights, 1)) - till.nights);
+  reservation.completedAt = reservation.completedAt || new Date();
+  if (nightsLeft === 0) {
+    await Transaction.deleteOne({ externalId });
+    reservation.transactionId = null;
+    return { transactionState: "paid-at-till", transactionId: null, transactionTotal: till.amount };
+  }
+
   const snapshot = await resolveStayTransactionSnapshot(reservation);
   if (snapshot.error) {
     return { error: snapshot.error };
   }
+  const amountLeft = till.nights > 0 ? snapshot.roomRate * nightsLeft : snapshot.totalAmount;
 
   if (snapshot.roomProduct?._id && (!reservation.roomProduct || String(reservation.roomProduct) !== String(snapshot.roomProduct._id))) {
     reservation.roomProduct = snapshot.roomProduct._id;
@@ -132,8 +143,7 @@ async function syncStayBookingTransaction({ reservation, status, user }) {
   }
 
   reservation.roomRate = snapshot.roomRate;
-  reservation.totalAmount = snapshot.totalAmount;
-  reservation.completedAt = reservation.completedAt || new Date();
+  reservation.totalAmount = till.amount + amountLeft;
 
   const items = [
     {
@@ -141,16 +151,16 @@ async function syncStayBookingTransaction({ reservation, status, user }) {
       name: snapshot.roomName,
       salePriceIncTax: snapshot.roomRate,
       price: snapshot.roomRate,
-      qty: snapshot.nights,
-      quantity: snapshot.nights,
+      qty: nightsLeft,
+      quantity: nightsLeft,
     },
   ];
 
   const transactionPayload = {
     tenderType: "ROOM",
-    amountPaid: snapshot.totalAmount,
-    total: snapshot.totalAmount,
-    subtotal: snapshot.totalAmount,
+    amountPaid: amountLeft,
+    total: amountLeft,
+    subtotal: amountLeft,
     tax: 0,
     staff: null,
     staffName: normalizeString(user?.name) || "Hotel Booking",
@@ -186,7 +196,7 @@ async function syncStayBookingTransaction({ reservation, status, user }) {
   return {
     transactionState,
     transactionId: String(transaction._id),
-    transactionTotal: snapshot.totalAmount,
+    transactionTotal: amountLeft,
   };
 }
 
@@ -226,6 +236,9 @@ export default async function handler(req, res) {
 
     if (!reservation) {
       return res.status(404).json({ error: "Reservation not found" });
+    }
+    if (kind === "stay" && status === "cancelled" && paidAtTill(reservation).nights > 0) {
+      return res.status(409).json({ error: "This stay was paid for at the till. Refund that sale first, then cancel it." });
     }
 
     reservation.status = status;

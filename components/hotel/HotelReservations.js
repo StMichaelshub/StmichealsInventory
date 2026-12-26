@@ -82,6 +82,31 @@ function getRevenueBadgeState(reservation) {
   }
 
   const totalAmount = getStayRevenueAmount(reservation);
+  const nightsLeft = Math.max(0, Number(reservation.nights || 1) - Number(reservation.nightsPaidAtTill || 0));
+
+  if (reservation.nightsPaidAtTill > 0 && nightsLeft === 0) {
+    return {
+      label: "Paid at the till",
+      detail: `${formatCurrency(reservation.paidAtTill)}, in the till's sales`,
+      badgeClass: "bg-emerald-100 text-emerald-700",
+    };
+  }
+
+  if (reservation.unpaidReason && !reservation.transactionId) {
+    return {
+      label: "Left without paying",
+      detail: `${nightsLeft} ${nightsLeft === 1 ? "night" : "nights"} unpaid. ${reservation.unpaidReason}`,
+      badgeClass: "bg-rose-100 text-rose-700",
+    };
+  }
+
+  if (reservation.nightsPaidAtTill > 0 && reservation.status === "confirmed") {
+    return {
+      label: "Partly paid",
+      detail: `${formatCurrency(reservation.paidAtTill)} paid at the till, ${nightsLeft} ${nightsLeft === 1 ? "night" : "nights"} to pay`,
+      badgeClass: "bg-sky-100 text-sky-700",
+    };
+  }
 
   if (reservation.status === "completed" && reservation.transactionId) {
     return {
@@ -238,6 +263,8 @@ export default function HotelReservationsPage() {
       if (reservation.kind === "stay" && nextStatus === "completed") {
         if (transactionState === "created" || transactionState === "updated") {
           transactionMessage = ` Room revenue of ${formatCurrency(transactionTotal)} was recorded as a completed transaction.`;
+        } else if (transactionState === "paid-at-till") {
+          transactionMessage = ` It was already paid at the till (${formatCurrency(transactionTotal)}), so nothing was added to sales.`;
         }
       } else if (reservation.kind === "stay" && transactionState === "removed") {
         transactionMessage = " The completed room transaction was removed because this stay is no longer marked as completed.";
