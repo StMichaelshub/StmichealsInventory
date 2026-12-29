@@ -150,14 +150,14 @@ export default function Login({ staffList, locations }) {
         <div className="w-full lg:flex-1 text-center lg:text-left">
           <img
             src="/images/st-micheals-logo.png"
-            alt="St Micheals Logo"
+            alt="St Michael’s logo"
             className="h-14 w-auto mx-auto lg:mx-0 mb-6"
           />
           <span className="inline-flex items-center px-3 py-1 mb-5 rounded border border-blue-100 bg-blue-50 text-blue-600 text-xs font-semibold uppercase tracking-wide">
             Inventory Management System
           </span>
           <h1 className="text-4xl lg:text-5xl font-extrabold text-gray-900 leading-tight mb-5">
-            St Micheals<br />Inventory<br />Platform
+            St Michael’s<br />Inventory<br />Platform
           </h1>
           <p className="text-sm text-gray-500 max-w-[300px] mx-auto lg:mx-0 leading-relaxed mb-7">
             A secure and centralized system to manage products, staff access,
@@ -272,7 +272,7 @@ export default function Login({ staffList, locations }) {
 
       {/* ===== FOOTER ===== */}
       <p className="mt-10 text-xs text-gray-400 text-center">
-        &copy; {new Date().getFullYear()} St Micheals &middot; Powered by <span className="font-medium text-gray-500">BizSuits</span> &middot; All rights reserved
+        &copy; {new Date().getFullYear()} St Michael’s &middot; Powered by <span className="font-medium text-gray-500">BizSuits</span> &middot; All rights reserved
       </p>
     </div>
   );
