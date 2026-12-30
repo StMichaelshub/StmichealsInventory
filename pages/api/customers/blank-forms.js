@@ -181,7 +181,7 @@ export default async function handler(req, res) {
     const formsPerPage = 8;
     const totalForms = 8;
 
-    const companyName = "St's Michael Warehouse";
+    const companyName = "St Michael's Warehouse";
     const logoBuffer = await loadLogoBuffer(store?.logo || "");
 
     const doc = new PDFDocument({ size: "A4", margin: 24 });

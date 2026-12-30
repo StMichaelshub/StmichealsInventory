@@ -152,7 +152,7 @@ export default async function handler(req, res) {
     }
 
     const store = await Store.findOne({}).lean();
-    const companyName = "St's Michael Warehouse";
+    const companyName = "St Michael's Warehouse";
     const businessMeta = [store?.storePhone, store?.email, store?.website].filter(Boolean).join(" | ");
     const logoBuffer = await loadLogoBuffer(store?.logo || "");
 

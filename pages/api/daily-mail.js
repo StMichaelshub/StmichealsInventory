@@ -650,11 +650,11 @@ export default async function handler(req, res) {
           <table style="width: 100%;">
             <tr>
               <td style="width: 70px; vertical-align: middle;">
-                <img src="cid:businessLogo" alt="St. Micheals" style="width: 60px; height: 60px; border-radius: 8px; background: white; padding: 5px;" onerror="this.style.display='none'" />
+                <img src="cid:businessLogo" alt="St Michael's" style="width: 60px; height: 60px; border-radius: 8px; background: white; padding: 5px;" onerror="this.style.display='none'" />
               </td>
               <td style="vertical-align: middle; padding-left: 15px;">
                 <h1 style="margin: 0; font-size: 24px;">Monthly Business Report</h1>
-                <p style="margin: 5px 0 0 0; opacity: 0.9; font-size: 14px;">St. Micheals Inventory System</p>
+                <p style="margin: 5px 0 0 0; opacity: 0.9; font-size: 14px;">St Michael's Inventory System</p>
               </td>
             </tr>
           </table>
@@ -1072,7 +1072,7 @@ export default async function handler(req, res) {
 
         <!-- FOOTER -->
         <div style="background: #f9fafb; padding: 15px; border-radius: 8px; text-align: center;">
-          <p style="color: #999; font-size: 12px; margin: 0;">This is an automated monthly report from St. Micheals Inventory System. Powered by BizSuits.</p>
+          <p style="color: #999; font-size: 12px; margin: 0;">This is an automated monthly report from St Michael's Inventory System. Powered by BizSuits.</p>
           <p style="color: #059669; font-size: 12px; margin: 5px 0;">✅ Report generated successfully</p>
         </div>
       </div>
@@ -1109,9 +1109,9 @@ export default async function handler(req, res) {
     }
 
     const emailResponse = await transporter.sendMail({
-      from: getMailFromAddress("St's Micheal's Place"),
+      from: getMailFromAddress("St Michael's"),
       to: monthlyReportTo,
-      subject: `Monthly Business Report - ${reportMonthLabel} | St. Micheals`,
+      subject: `Monthly Business Report - ${reportMonthLabel} | St Michael's`,
       html: mailHtml,
       attachments,
     });

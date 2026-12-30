@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faStore, faRightFromBracket, faBell } from '@fortawesome/free-solid-svg-icons';
+import { faRightFromBracket, faBell } from '@fortawesome/free-solid-svg-icons';
+import { DEFAULT_LOGO } from '@/lib/storeLogo';
 
 const TopBar = ({ user, logout }) => {
   const [lowStockCount, setLowStockCount] = useState(0);
@@ -105,10 +106,6 @@ const TopBar = ({ user, logout }) => {
     boxShadow: '0 1px 3px 0 rgba(0, 0, 0, 0.1)',
   };
 
-  const brandAccentStyle = {
-    background: 'var(--btn-primary-bg, #0284c7)',
-  };
-
   const dropdownSurfaceStyle = {
     backgroundColor: '#ffffff',
     borderColor: '#e5e7eb',
@@ -132,23 +129,13 @@ const TopBar = ({ user, logout }) => {
     >
       {/* Left Section: Back Office Text - Hidden on mobile */}
       <div className="hidden md:flex items-center gap-3 w-full md:w-auto">
-        <div
-          className="w-8 md:w-10 h-8 md:h-10 rounded flex items-center justify-center flex-shrink-0"
-          style={brandAccentStyle}
-        >
-          <FontAwesomeIcon icon={faStore} className="w-4 md:w-6 h-4 md:h-6 text-white" />
-        </div>
+        <img src={DEFAULT_LOGO} alt="St Michael’s logo" className="w-10 h-10 object-contain flex-shrink-0" />
         <h2 className="text-gray-900 text-lg md:text-2xl font-bold tracking-tight">Back Office</h2>
       </div>
 
       {/* Mobile Logo Icon - Shown only on mobile */}
       <div className="md:hidden flex-shrink-0">
-        <div
-          className="w-8 h-8 rounded-lg flex items-center justify-center shadow-md"
-          style={brandAccentStyle}
-        >
-          <FontAwesomeIcon icon={faStore} className="w-4 h-4 text-white" />
-        </div>
+        <img src={DEFAULT_LOGO} alt="St Michael’s logo" className="w-9 h-9 object-contain" />
       </div>
 
       {/* Right Section: Profile and Icons */}
@@ -325,7 +312,7 @@ const TopBar = ({ user, logout }) => {
           {/* Logout Button - Icon on mobile, icon+text on md+ */}
           <button
             onClick={logout}
-            className="flex items-center gap-0.5 sm:gap-1 md:gap-2 bg-red-50 hover:bg-red-100 text-red-600 hover:text-red-700 text-xs md:text-sm px-1.5 sm:px-2 md:px-4 py-1.5 sm:py-2 rounded-lg shadow-sm transition duration-200 font-medium border border-red-200 hover:border-red-300 flex-shrink-0 whitespace-nowrap"
+            className="flex items-center justify-center gap-0.5 sm:gap-1 md:gap-2 bg-red-50 hover:bg-red-100 text-red-600 hover:text-red-700 text-xs md:text-sm px-1.5 sm:px-2 md:px-4 py-1.5 sm:py-2 rounded-lg shadow-sm transition duration-200 font-medium border border-red-200 hover:border-red-300 flex-shrink-0 whitespace-nowrap"
           >
             <FontAwesomeIcon icon={faRightFromBracket} className="w-3 h-3 md:w-4 md:h-4" />
             <span className="hidden sm:inline md:inline">Log Out</span>

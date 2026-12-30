@@ -456,7 +456,7 @@ export default function ExpenseAnalysis() {
                       `Number of Expenses: ${filteredExpenses.length}\n\n` +
                       `Category Breakdown:\n` +
                       chartData.map(c => ` ${c.category}: ${c.amount.toLocaleString()}`).join('\n') +
-                      `\n\nGenerated from St. Micheals Inventory System`
+                      `\n\nGenerated from St Michael's Inventory System`
                     );
                     window.open(`mailto:?subject=${subject}&body=${body}`);
                   }}
@@ -494,7 +494,7 @@ export default function ExpenseAnalysis() {
                       chartData.map(c => ` ${c.category}: ${c.amount.toLocaleString()}`).join('\n') +
                       `\n\n*Expense Details:*\n` +
                       expenseDetails +
-                      `\n\n_Generated from St. Micheals Inventory System_`
+                      `\n\n_Generated from St Michael's Inventory System_`
                     );
                     window.open(`https://wa.me/?text=${message}`, "_blank");
                   }}

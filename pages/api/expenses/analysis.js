@@ -283,7 +283,7 @@ export default async function handler(req, res) {
       .fontSize(9)
       .fillColor("#9CA3AF")
       .text(
-        `St. Micheals Inventory System - Expense Report`,
+        `St Michael's Inventory System - Expense Report`,
         50,
         doc.page.height - 50,
         { align: "center", width: 500 }

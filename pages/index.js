@@ -199,7 +199,7 @@ export default function Home() {
   const [lastRefresh, setLastRefresh] = useState(null);
 
   const [storeInfo, setStoreInfo] = useState({});
-  const [selectedUser, setSelectedUser] = useState("Admin");
+  const [selectedUser, setSelectedUser] = useState(""); // empty until the name has loaded
 
   const [allTransactions, setAllTransactions] = useState([]);
   const [allExpenses, setAllExpenses] = useState([]);
@@ -672,7 +672,7 @@ export default function Home() {
         <header className="flex flex-wrap items-center justify-between gap-4 pb-2 border-b border-gray-200">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl">
-              Hi, {dashboardHeading}
+              Hi{dashboardHeading ? `, ${dashboardHeading}` : ""}
             </h1>
             {lastRefresh && (
               <p className="mt-1 text-xs text-gray-400">

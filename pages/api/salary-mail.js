@@ -161,8 +161,8 @@ export default async function handler(req, res) {
 
       <!-- Footer -->
       <p style="font-size:12px;color:#999;text-align:center;margin-top:40px;">
-        Powered by St's Micheals Admin.<br/>
-        &copy; ${new Date().getFullYear()} St's Micheals. All rights reserved.
+        Powered by St Michael's Admin.<br/>
+        &copy; ${new Date().getFullYear()} St Michael's. All rights reserved.
       </p>
     </div>
   </div>
@@ -190,7 +190,7 @@ export default async function handler(req, res) {
 
     // 10. Build mail options
     const mailOptions = {
-      from: getMailFromAddress("St's Micheals"),
+      from: getMailFromAddress("St Michael's"),
       to: salaryMailTo,
       cc: salaryMailCc || undefined,
       subject: `${currentMonth} ${currentYear} Salary Schedule`,

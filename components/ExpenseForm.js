@@ -202,7 +202,7 @@ export default function ExpenseForm({ onSaved }) {
         Add New Expense
       </h2>
       <p className="text-xs md:text-sm text-gray-500 mb-4">
-        Record a new expense for St's Micheals operations
+        Record a new expense for St Michael’s operations
       </p>
 
       {/* Title */}
