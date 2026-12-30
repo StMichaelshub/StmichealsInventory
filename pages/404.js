@@ -64,7 +64,7 @@ export default function NotFound() {
       ]}
       footer={
         <p className="text-center text-xs text-gray-500 sm:text-sm">
-          © {currentYear} St Michaels Hub. | Error Code: 404
+          © {currentYear} St Michael’s Hub. | Error Code: 404
         </p>
       }
     />
