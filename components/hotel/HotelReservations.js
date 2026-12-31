@@ -82,9 +82,8 @@ function getRevenueBadgeState(reservation) {
   }
 
   const totalAmount = getStayRevenueAmount(reservation);
-  const nightsLeft = Math.max(0, Number(reservation.nights || 1) - Number(reservation.nightsPaidAtTill || 0));
 
-  if (reservation.nightsPaidAtTill > 0 && nightsLeft === 0) {
+  if (reservation.hasTillSales && !reservation.owes) {
     return {
       label: "Paid at the till",
       detail: `${formatCurrency(reservation.paidAtTill)}, in the till's sales`,
@@ -94,16 +93,16 @@ function getRevenueBadgeState(reservation) {
 
   if (reservation.unpaidReason && !reservation.transactionId) {
     return {
-      label: "Left without paying",
-      detail: `${nightsLeft} ${nightsLeft === 1 ? "night" : "nights"} unpaid. ${reservation.unpaidReason}`,
+      label: reservation.hasTillSales ? "Left with a balance" : "Left without paying",
+      detail: `${formatCurrency(reservation.due)} not paid. ${reservation.unpaidReason}`,
       badgeClass: "bg-rose-100 text-rose-700",
     };
   }
 
-  if (reservation.nightsPaidAtTill > 0 && reservation.status === "confirmed") {
+  if (reservation.hasTillSales && reservation.status === "confirmed") {
     return {
       label: "Partly paid",
-      detail: `${formatCurrency(reservation.paidAtTill)} paid at the till, ${nightsLeft} ${nightsLeft === 1 ? "night" : "nights"} to pay`,
+      detail: `${formatCurrency(reservation.paidAtTill)} paid at the till, ${formatCurrency(reservation.due)} to pay`,
       badgeClass: "bg-sky-100 text-sky-700",
     };
   }

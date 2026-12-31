@@ -1,6 +1,7 @@
 /**
- * Add a room, or change one: its name, price for one night, pictures and what the website says
- * about it. room: the room to change; leave it out to add one.
+ * Add a room, or change one: its name, price for one night, pictures, what the website says about it,
+ * and whether it is a whole flat with other rooms inside it. room: the room to change; leave it out to
+ * add one. rooms: every room there is.
  */
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -50,7 +51,7 @@ async function uploadPhoto(file) {
   return response.ok ? data.links?.[0] || null : null;
 }
 
-export default function RoomForm({ room, onClose, onSaved }) {
+export default function RoomForm({ room, rooms = [], onClose, onSaved }) {
   const saved = (room?.properties || []).map(toRow);
   const [form, setForm] = useState({
     name: room?.name || "",
@@ -60,6 +61,8 @@ export default function RoomForm({ room, onClose, onSaved }) {
     bed: saved.find((row) => isDetail(row, BED))?.propValue || "",
   });
   const [details, setDetails] = useState(saved.filter((row) => !isDetail(row, SLEEPS) && !isDetail(row, BED)));
+  const [flat, setFlat] = useState(Boolean(room?.isFlat));
+  const [inside, setInside] = useState((room?.inside || []).map((entry) => entry._id));
   const [images, setImages] = useState(room?.images || []);
   const [uploading, setUploading] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -120,9 +123,14 @@ export default function RoomForm({ room, onClose, onSaved }) {
       setError("Each of the other details needs both its name and what it is, for example View and Garden.");
       return;
     }
+    if (flat && inside.length === 0) {
+      setError("Choose the rooms inside the flat.");
+      return;
+    }
     setSaving(true);
     setError("");
     const body = {
+      flatRooms: flat ? inside : [],
       name: form.name,
       price: form.price,
       description: form.description,
@@ -145,17 +153,18 @@ export default function RoomForm({ room, onClose, onSaved }) {
   };
 
   const price = Number(form.price) || 0;
+  const others = rooms.filter((entry) => entry._id !== room?._id && !entry.isFlat);
   const close = () => !saving && onClose();
   return (
     <Modal
       keepOpen
-      title={room ? `Edit ${room.name}` : "Add a room"}
+      title={room ? `Edit ${room.name}` : flat ? "Add a flat" : "Add a room"}
       subtitle={room ? "Changes show on the tills and the hotel website." : "The room can be sold on the tills and booked on the hotel website."}
       onClose={close}
     >
       <form onSubmit={save} className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Room name">
+          <Field label={flat ? "Flat name" : "Room name"}>
             <input className="form-input" value={form.name} onChange={set("name")} required maxLength={80} placeholder="Room 101" autoFocus={!room} />
           </Field>
           <Field
@@ -165,6 +174,51 @@ export default function RoomForm({ room, onClose, onSaved }) {
             <input className="form-input" type="number" inputMode="decimal" min="1" step="any" value={form.price} onChange={set("price")} required placeholder="25000" />
           </Field>
         </div>
+
+        {room?.flat ? (
+          <p className="rounded-lg bg-gray-50 px-4 py-3 text-sm text-gray-700">
+            This room is inside <span className="font-semibold">{room.flat.name}</span>. It can be let on its own while nobody has the whole flat.
+          </p>
+        ) : (
+          <div className="rounded-lg border border-gray-200 px-4 py-3">
+            <label className="flex cursor-pointer items-start gap-3">
+              <input type="checkbox" checked={flat} onChange={(event) => setFlat(event.target.checked)} className="mt-0.5 h-5 w-5 rounded border-gray-300 text-sky-600" />
+              <span className="text-sm">
+                <span className="block font-semibold text-gray-900">This is a whole flat with rooms inside it</span>
+                <span className="block text-gray-600">
+                  A guest who takes the flat takes every room in it, at the flat&apos;s own price. While one of its rooms has a guest, the flat can&apos;t be let whole, but the
+                  other rooms can.
+                </span>
+              </span>
+            </label>
+            {flat && (
+              <div className="mt-3 border-t border-gray-100 pt-3">
+                <p className="text-sm font-medium text-gray-700">
+                  Rooms inside <span className="font-normal text-gray-500">({inside.length} chosen)</span>
+                </p>
+                {others.length === 0 && <p className="mt-1 text-sm text-gray-600">Add the single rooms first, then choose them here.</p>}
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {others.map((entry) => {
+                    const elsewhere = entry.flat && entry.flat._id !== room?._id;
+                    return (
+                      <label key={entry._id} className={`flex items-center gap-2 text-sm ${elsewhere ? "text-gray-500" : "cursor-pointer text-gray-800"}`}>
+                        <input
+                          type="checkbox"
+                          disabled={elsewhere}
+                          checked={inside.includes(entry._id)}
+                          onChange={(event) => setInside(event.target.checked ? [...inside, entry._id] : inside.filter((id) => id !== entry._id))}
+                          className="h-4 w-4 rounded border-gray-300 text-sky-600"
+                        />
+                        {entry.name}
+                        {elsewhere && ` (in ${entry.flat.name})`}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <div>
           <p className="text-sm font-medium text-gray-700">

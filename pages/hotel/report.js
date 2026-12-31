@@ -18,6 +18,9 @@ const csvCell = (value) => {
   return /[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
 };
 
+/** What a whole flat was sold for is on its own row; its nights count for each of its rooms too. */
+const roomLabel = (room) => (room.isFlat ? `${room.name} (whole flat)` : room.name);
+
 function downloadCsv(report) {
   const { totals } = report;
   const rows = [
@@ -29,7 +32,7 @@ function downloadCsv(report) {
     ...report.daily.map((day) => [day.dayKey, day.roomRevenue, day.otherRevenue, day.nights]),
     [],
     ["Room", "Price", "Nights", "Occupancy %", "Sales"],
-    ...report.rooms.map((room) => [room.name, room.rate, room.nights, room.occupancy ?? "", room.revenue]),
+    ...report.rooms.map((room) => [roomLabel(room), room.rate, room.nights, room.occupancy ?? "", room.revenue]),
     [],
     ["Product", "Sold", "Sales"],
     ...report.products.map((product) => [product.name, product.qty, product.revenue]),
@@ -121,7 +124,7 @@ export default function HotelReportPage() {
                   rows={report.rooms}
                   empty="There are no rooms yet. Add them in Rooms."
                   columns={[
-                    { label: "Room", value: (room) => room.name },
+                    { label: "Room", value: roomLabel },
                     { label: "Price a night", right: true, value: (room) => formatCurrency(room.rate) },
                     { label: "Nights", right: true, value: (room) => formatNumber(room.nights) },
                     { label: "Filled", right: true, value: (room) => percent(room.occupancy) },

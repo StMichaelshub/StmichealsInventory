@@ -47,7 +47,8 @@ export default function ReservationForm({ onClose, onSaved, startRoomId = "" }) 
 
   // What is already booked in the chosen room on these dates
   const clash = useMemo(
-    () => (room?.upcoming || []).find((stay) => stay.status === "confirmed" && stay.checkIn < form.checkOutDate && stay.checkOut > form.checkInDate),
+    () =>
+      [...(room?.upcoming || []), ...(room?.related || [])].find((stay) => stay.status === "confirmed" && stay.checkIn < form.checkOutDate && stay.checkOut > form.checkInDate),
     [room, form.checkInDate, form.checkOutDate]
   );
 
@@ -94,7 +95,8 @@ export default function ReservationForm({ onClose, onSaved, startRoomId = "" }) 
                 <option value="">Choose a room</option>
                 {rooms.map((entry) => (
                   <option key={entry._id} value={entry._id}>
-                    {entry.name} · {formatCurrency(entry.rate, { maximumFractionDigits: 0, minimumFractionDigits: 0 })} a night
+                    {entry.name}
+                    {entry.isFlat ? " (whole flat)" : ""} · {formatCurrency(entry.rate, { maximumFractionDigits: 0, minimumFractionDigits: 0 })} a night
                   </option>
                 ))}
               </select>
@@ -125,8 +127,8 @@ export default function ReservationForm({ onClose, onSaved, startRoomId = "" }) 
             </div>
             {clash && (
               <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                {room.name} is already booked for {clash.guestName}, {shortDay(clash.checkIn)} to {shortDay(clash.checkOut)}. Choose other dates or another
-                room.
+                {clash.roomName || room.name} is already booked for {clash.guestName}, {shortDay(clash.checkIn)} to {shortDay(clash.checkOut)}. Choose other
+                dates or another room.
               </p>
             )}
           </>

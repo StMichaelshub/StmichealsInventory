@@ -37,6 +37,8 @@ const ProductSchema = new Schema(
          sourceTransactionStatus: { type: String, default: "" },
          updatedAt: { type: Date, default: null },
       },
+      // The rooms inside a flat: letting the flat takes them all, letting one leaves the others free
+      flatRooms: { type: [{ type: Schema.Types.ObjectId, ref: "Product" }], default: undefined },
 
     images: [
       {

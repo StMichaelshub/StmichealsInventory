@@ -4,7 +4,11 @@ import mongoose from "mongoose";
 const TillSaleSchema = new mongoose.Schema(
   {
     saleId: { type: String, required: true },
+    // Whole nights this paid for; 0 for a part payment that isn't a whole night
     nights: { type: Number, default: 0 },
+    // How much of the stay's price it settles, before any discount. Older entries only have nights.
+    value: Number,
+    // The money taken
     amount: { type: Number, default: 0 },
     at: { type: Date, default: null },
     staffName: { type: String, default: "" },
@@ -116,7 +120,7 @@ const HotelBookingSchema = new mongoose.Schema(
     createdFromSale: { type: String, default: "" },
     cancelledBySale: { type: Boolean, default: false },
     datesChanged: { type: Boolean, default: false },
-    // Why the guest left with nights not paid for, and who allowed it
+    // Why the guest left with a balance not paid, and who allowed it
     unpaidReason: { type: String, default: "", trim: true },
   },
   { timestamps: true }

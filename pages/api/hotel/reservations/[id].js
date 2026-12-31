@@ -1,7 +1,8 @@
 import mongoose from "mongoose";
 import { mongooseConnect } from "@/lib/mongodb";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
-import { BOOKING_SOURCE_PREFIX, paidAtTill } from "@/lib/hotel";
+import { BOOKING_SOURCE_PREFIX, describeRoom, findConflict, freeRoomsOf, leavingEarly, money, stayKey, stayMoney, withFlat } from "@/lib/hotel";
+import { getTodayDateKey } from "@/lib/dateFilter";
 import { sendReservationStatusEmail, serializeStayReservation, serializeTableReservation } from "@/lib/hotelReservations";
 import HotelBooking from "@/models/HotelBooking";
 import HotelTableReservation from "@/models/HotelTableReservation";
@@ -9,6 +10,7 @@ import Product from "@/models/Product";
 import Transaction from "@/models/Transactions";
 
 const STATUS_OPTIONS = ["requested", "confirmed", "cancelled", "completed"];
+const ROOM_FIELDS = "name salePriceIncTax locations roomStatus currentBooking flatRooms";
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -47,7 +49,7 @@ async function findRoomProduct(reservation) {
 
   if (reservationRoomProductId && mongoose.Types.ObjectId.isValid(reservationRoomProductId)) {
     const roomProduct = await Product.findById(reservationRoomProductId)
-      .select("name salePriceIncTax locations")
+      .select(ROOM_FIELDS)
       .lean();
     if (roomProduct) {
       return roomProduct;
@@ -62,7 +64,7 @@ async function findRoomProduct(reservation) {
   return Product.findOne({
     name: { $regex: `^${reservationRoomName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" },
   })
-    .select("name salePriceIncTax locations")
+    .select(ROOM_FIELDS)
     .lean();
 }
 
@@ -118,21 +120,24 @@ async function syncStayBookingTransaction({ reservation, status, user }) {
     };
   }
 
-  // Nights paid for at a till are in its sales already, so only the rest is recorded here
-  const till = paidAtTill(reservation);
-  const nightsLeft = Math.max(0, Math.round(toSafeNumber(reservation.nights, 1)) - till.nights);
+  // What the tills took is in their sales already, so only the balance is recorded here
+  const till = stayMoney(reservation);
+  const paidSome = reservation.tillSales?.length > 0;
   reservation.completedAt = reservation.completedAt || new Date();
-  if (nightsLeft === 0) {
+  if (paidSome && !till.owes) {
     await Transaction.deleteOne({ externalId });
     reservation.transactionId = null;
-    return { transactionState: "paid-at-till", transactionId: null, transactionTotal: till.amount };
+    return { transactionState: "paid-at-till", transactionId: null, transactionTotal: till.paid };
   }
 
   const snapshot = await resolveStayTransactionSnapshot(reservation);
   if (snapshot.error) {
     return { error: snapshot.error };
   }
-  const amountLeft = till.nights > 0 ? snapshot.roomRate * nightsLeft : snapshot.totalAmount;
+  const amountLeft = paidSome ? till.due : snapshot.totalAmount;
+  // By the night when it is whole nights, else as one amount
+  const nightsLeft = Math.round(amountLeft / snapshot.roomRate);
+  const line = Math.abs(nightsLeft * snapshot.roomRate - amountLeft) < 1 ? { price: snapshot.roomRate, quantity: nightsLeft } : { price: amountLeft, quantity: 1 };
 
   if (snapshot.roomProduct?._id && (!reservation.roomProduct || String(reservation.roomProduct) !== String(snapshot.roomProduct._id))) {
     reservation.roomProduct = snapshot.roomProduct._id;
@@ -143,16 +148,16 @@ async function syncStayBookingTransaction({ reservation, status, user }) {
   }
 
   reservation.roomRate = snapshot.roomRate;
-  reservation.totalAmount = till.amount + amountLeft;
+  reservation.totalAmount = till.paid + amountLeft;
 
   const items = [
     {
       productId: snapshot.productId,
       name: snapshot.roomName,
-      salePriceIncTax: snapshot.roomRate,
-      price: snapshot.roomRate,
-      qty: nightsLeft,
-      quantity: nightsLeft,
+      salePriceIncTax: line.price,
+      price: line.price,
+      qty: line.quantity,
+      quantity: line.quantity,
     },
   ];
 
@@ -237,8 +242,27 @@ export default async function handler(req, res) {
     if (!reservation) {
       return res.status(404).json({ error: "Reservation not found" });
     }
-    if (kind === "stay" && status === "cancelled" && paidAtTill(reservation).nights > 0) {
+    if (kind === "stay" && status === "cancelled" && reservation.tillSales?.length > 0) {
       return res.status(409).json({ error: "This stay was paid for at the till. Refund that sale first, then cancel it." });
+    }
+    // The room, its flat or a room inside it may have been given to somebody since they asked for it
+    if (kind === "stay" && status === "confirmed" && reservation.status !== "confirmed" && stayKey(reservation.checkOutDate) > getTodayDateKey()) {
+      const room = await withFlat(await findRoomProduct(reservation));
+      const conflict = room && (await findConflict(room, stayKey(reservation.checkInDate), stayKey(reservation.checkOutDate), { exceptId: reservation._id }));
+      if (conflict) return res.status(409).json({ error: conflict });
+    }
+
+    // The guest is in the room and leaves before their last day
+    if (kind === "stay" && status === "completed" && reservation.status === "confirmed") {
+      const room = await findRoomProduct(reservation);
+      const state = room && describeRoom(room);
+      const isInside = reservation.arrivedAt || (state?.status === "occupied" && state.booking?.bookingId === String(reservation._id));
+      const early = isInside ? leavingEarly(reservation, getTodayDateKey(), room?.salePriceIncTax) : {};
+      if (early.roomRate > 0) {
+        reservation.set(early);
+        const { paid, due } = stayMoney(reservation);
+        reservation.totalAmount = money(paid + due);
+      }
     }
 
     reservation.status = status;
@@ -266,10 +290,7 @@ export default async function handler(req, res) {
 
     // The stay is over or off, so a room checked in for it is free again
     if (kind === "stay" && ["completed", "cancelled"].includes(status)) {
-      await Product.updateOne(
-        { "currentBooking.sourceTransactionId": getBookingTransactionExternalId(reservation._id) },
-        { $set: { roomStatus: "available", currentBooking: null } }
-      );
+      await freeRoomsOf(reservation._id);
     }
 
     const emailState = ["confirmed", "completed", "cancelled"].includes(status)

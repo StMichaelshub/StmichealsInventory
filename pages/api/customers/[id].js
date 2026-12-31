@@ -1,6 +1,7 @@
 import { mongooseConnect } from "@/lib/mongodb";
 import Customer from "@/models/Customer";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
+import { findLocationId } from "@/lib/customerLocation";
 
 export default async function handler(req, res) {
   const authError = authMiddleware(req, res);
@@ -27,6 +28,7 @@ export default async function handler(req, res) {
         creditLimit,
         creditBalance,
         creditNotes,
+        locationId,
       } = req.body;
 
       if (!name || !phone) {
@@ -48,6 +50,7 @@ export default async function handler(req, res) {
         creditNotes: creditNotes || "",
       };
       if (type || creditEnabled) updateData.type = creditEnabled ? "CREDIT" : type;
+      if (locationId !== undefined) updateData.locationId = await findLocationId(locationId);
 
       const customer = await Customer.findByIdAndUpdate(
         id,

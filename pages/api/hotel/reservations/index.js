@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { mongooseConnect } from "@/lib/mongodb";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
 import HotelBooking from "@/models/HotelBooking";
-import { findStayConflict, daysBetween, isDateKey, money, stayDate, text } from "@/lib/hotel";
+import { daysBetween, findConflict, isDateKey, money, stayDate, text, withFlat } from "@/lib/hotel";
 import { sendReservationStatusEmail, serializeStayReservation, serializeTableReservation } from "@/lib/hotelReservations";
 import { getTodayDateKey } from "@/lib/dateFilter";
 import HotelTableReservation from "@/models/HotelTableReservation";
@@ -153,13 +153,7 @@ async function createReservation(req, res) {
       ? await Product.findOne({ _id: body.roomId, productType: "room", isArchived: { $ne: true } }).lean()
       : null;
     if (!room) return refuse("Choose a room.");
-    const bookings = await HotelBooking.find({
-      roomProduct: room._id,
-      status: "confirmed",
-      checkInDate: { $lt: stayDate(checkOutDate) },
-      checkOutDate: { $gt: stayDate(checkInDate) },
-    }).lean();
-    const conflict = findStayConflict({ checkInKey: checkInDate, checkOutKey: checkOutDate, bookings, room });
+    const conflict = await findConflict(await withFlat(room), checkInDate, checkOutDate);
     if (conflict) return refuse(conflict, 409);
 
     // The agreed nightly rate, or the room's price

@@ -96,7 +96,10 @@ export default function HotelOverviewPage() {
   }
 
   const { rooms } = data;
-  const count = (status) => rooms.filter((room) => room.status === status).length;
+  // A whole flat is its rooms, so only single rooms are counted; its guest is listed once, by the flat
+  const single = rooms.filter((room) => !room.isFlat);
+  const count = (status) => single.filter((room) => room.status === status).length;
+  const late = rooms.filter((room) => room.overdue && !room.takenWithFlat).length;
   const stays = [...rooms.flatMap((room) => room.upcoming.map((stay) => ({ ...stay, roomName: room.name }))), ...data.withoutRoom];
   const requests = stays.filter((stay) => stay.status === "requested");
   // Guests already in their room have arrived
@@ -110,7 +113,7 @@ export default function HotelOverviewPage() {
       detail: `${stay.roomName || "No room chosen"} · ${plural(stay.nights, "night")}${stay.checkIn < today ? ` · expected ${shortDay(stay.checkIn)}` : ""}`,
     }));
   const leaving = rooms
-    .filter((room) => room.booking && (room.overdue || (room.booking.checkOutAt && new Date(new Date(room.booking.checkOutAt).getTime() + 3600000).toISOString().slice(0, 10) <= today)))
+    .filter((room) => room.booking && !room.takenWithFlat && (room.overdue || (room.booking.checkOutAt && new Date(new Date(room.booking.checkOutAt).getTime() + 3600000).toISOString().slice(0, 10) <= today)))
     .map((room) => ({
       key: room._id,
       name: room.booking.guestName || "Guest's name not entered",
@@ -177,14 +180,14 @@ export default function HotelOverviewPage() {
         )}
 
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Tile label="Free rooms" value={`${count("available")} of ${rooms.length}`} hint="Ready for a guest" />
-          <Tile label="Occupied" value={formatNumber(count("occupied"))} hint={rooms.length ? `${Math.round((count("occupied") / rooms.length) * 100)}% of rooms` : undefined} />
+          <Tile label="Free rooms" value={`${count("available")} of ${single.length}`} hint="Ready for a guest" />
+          <Tile label="Occupied" value={formatNumber(count("occupied"))} hint={single.length ? `${Math.round((count("occupied") / single.length) * 100)}% of rooms` : undefined} />
           <Tile label="Held for a guest" value={formatNumber(count("reserved"))} hint="Reserved, not here yet" />
           <Tile
             label="Past check-out time"
-            value={formatNumber(rooms.filter((room) => room.overdue).length)}
-            alert={rooms.some((room) => room.overdue)}
-            hint={rooms.some((room) => room.overdue) ? "Check them out in Rooms" : "Nobody is late"}
+            value={formatNumber(late)}
+            alert={late > 0}
+            hint={late > 0 ? "Check them out in Rooms" : "Nobody is late"}
           />
         </div>
 

@@ -11,6 +11,8 @@ const LocationSchema = new mongoose.Schema(
     isActive: { type: Boolean, default: true },
     // Which public website uses this location's details: "store", "hotel" or none.
     publicSite: { type: String, enum: ["", "store", "hotel"], default: "" },
+    // The Hotel's check-out time, HH:MM in Lagos. Empty means 12 noon.
+    checkOutTime: String,
     // Per-location QR code for receipts
     qrUrl: { type: String, default: "" },
     qrDataUrl: { type: String, default: "" },

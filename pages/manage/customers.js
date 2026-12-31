@@ -19,6 +19,7 @@ const EMPTY_CUSTOMER_FORM = {
   isCreditCustomer: false,
   creditLimit: "",
   creditNotes: "",
+  locationId: "",
 };
 
 export default function CustomersPage() {
@@ -31,11 +32,27 @@ export default function CustomersPage() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [locations, setLocations] = useState([]);
+  // Whose customers to list: a location's id, or "" for all
+  const [shownLocation, setShownLocation] = useState("");
   const [isDownloadingForms, setIsDownloadingForms] = useState(false);
 
   useEffect(() => {
     fetchCustomers();
+    fetch("/api/setup/get")
+      .then((res) => res.json())
+      .then((data) => setLocations((data.store?.locations || []).map((location) => ({ _id: String(location._id), name: location.name }))))
+      .catch((err) => console.error("Error fetching locations:", err));
   }, []);
+
+  // A customer with no location, or one that no longer exists, shows at every location
+  const locationOf = (customer) => locations.find((location) => location._id === String(customer.locationId || ""));
+  const isShown = (customer) => {
+    const query = searchQuery.toLowerCase();
+    const matches = !query || customer.name?.toLowerCase().includes(query) || customer.email?.toLowerCase().includes(query) || customer.phone?.includes(searchQuery);
+    const place = locationOf(customer);
+    return matches && (!shownLocation || !place || place._id === shownLocation);
+  };
 
   useEffect(() => {
     if (!error) return;
@@ -122,6 +139,7 @@ export default function CustomersPage() {
       isCreditCustomer: Boolean(customer.isCreditCustomer || customer.type === "CREDIT"),
       creditLimit: customer.creditLimit ?? "",
       creditNotes: customer.creditNotes || "",
+      locationId: locationOf(customer)?._id || "",
     });
     setEditing(customer._id);
     setShowForm(true);
@@ -238,23 +256,29 @@ export default function CustomersPage() {
 
           {/* Search Bar */}
           <div className="content-card mb-6">
-            <div className="relative">
-              <input
-                type="text"
-                placeholder="Search by name, email, or phone..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="form-input w-full pl-10"
-              />
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <div className="relative flex-1">
+                <input
+                  type="text"
+                  placeholder="Search by name, email, or phone..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="form-input w-full !pl-10"
+                />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
+              </div>
+              <select value={shownLocation} onChange={(e) => setShownLocation(e.target.value)} aria-label="Location" className="form-select sm:w-64">
+                <option value="">Customers of every location</option>
+                {locations.map((location) => (
+                  <option key={location._id} value={location._id}>
+                    On the till at {location.name}
+                  </option>
+                ))}
+              </select>
             </div>
-            {searchQuery && (
+            {(searchQuery || shownLocation) && (
               <p className="text-sm text-gray-500 mt-2">
-                Found {customers.filter(c =>
-                  c.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                  c.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                  c.phone?.includes(searchQuery)
-                ).length} result(s)
+                Found {customers.filter(isShown).length} result(s)
               </p>
             )}
           </div>
@@ -330,6 +354,22 @@ export default function CustomersPage() {
                   <option value="BULK_BUYER">Bulk Buyer</option>
                   <option value="CREDIT">Credit Customer</option>
                 </select>
+                <label className="block">
+                  <select
+                    value={formData.locationId}
+                    onChange={(e) => setFormData({ ...formData, locationId: e.target.value })}
+                    aria-label="Location"
+                    className="form-select"
+                  >
+                    <option value="">All locations</option>
+                    {locations.map((location) => (
+                      <option key={location._id} value={location._id}>
+                        {location.name} only
+                      </option>
+                    ))}
+                  </select>
+                  <span className="mt-1 block text-xs text-gray-500">The tills that show this customer.</span>
+                </label>
                 <label className="flex items-center justify-between gap-4 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
                   <span>
                     <span className="block text-sm font-semibold text-gray-900">Credit customer</span>
@@ -392,16 +432,11 @@ export default function CustomersPage() {
                 <p className="empty-state-description">Create one to get started!</p>
               </div>
             ) : (() => {
-              const filtered = customers.filter(c =>
-                !searchQuery ||
-                c.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                c.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                c.phone?.includes(searchQuery)
-              );
+              const filtered = customers.filter(isShown);
               return filtered.length === 0 ? (
                 <div className="p-8 text-center">
-                  <p className="text-gray-500 text-lg font-medium">No customers match &quot;{searchQuery}&quot;</p>
-                  <p className="text-gray-400 text-sm mt-1">Try a different search term</p>
+                  <p className="text-gray-500 text-lg font-medium">{searchQuery ? <>No customers match &quot;{searchQuery}&quot;</> : "No customers at this location"}</p>
+                  <p className="text-gray-400 text-sm mt-1">Try a different search term or location</p>
                 </div>
               ) : (
               <table className="data-table">
@@ -412,6 +447,7 @@ export default function CustomersPage() {
                     <th className="hidden lg:table-cell">Phone</th>
                     <th className="hidden xl:table-cell">Address</th>
                     <th>Type</th>
+                    <th className="hidden md:table-cell">Location</th>
                     <th className="hidden md:table-cell text-right">Credit Balance</th>
                     <th className="text-center">Actions</th>
                   </tr>
@@ -435,6 +471,7 @@ export default function CustomersPage() {
                           {customer.type || "REGULAR"}
                         </span>
                       </td>
+                      <td className="hidden md:table-cell">{locationOf(customer)?.name || "All locations"}</td>
                       <td className="hidden md:table-cell text-right font-semibold text-gray-800">
                         {customer.isCreditCustomer || customer.type === "CREDIT"
                           ? formatCurrency(customer.creditBalance || 0)

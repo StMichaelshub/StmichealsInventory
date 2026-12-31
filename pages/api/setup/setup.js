@@ -311,6 +311,7 @@ async function handlePost(req, res) {
           : loc.publicSite === ""
             ? ""
             : existingLocation?.publicSite || "",
+        checkOutTime: existingLocation?.checkOutTime,
         // Per-location QR code data
         qrUrl: loc.qrUrl ?? existingLocation?.qrUrl ?? "",
         qrDataUrl: loc.qrDataUrl ?? existingLocation?.qrDataUrl ?? "",

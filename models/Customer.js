@@ -5,6 +5,8 @@ const customerSchema = new mongoose.Schema({
   email: { type: String, unique: true, sparse: true },
   phone: String,
   address: String,
+  // The location whose tills show this customer; none means every location
+  locationId: { type: mongoose.Schema.Types.ObjectId, default: null },
   type: {
     type: String,
     enum: ["REGULAR", "VIP", "NEW", "INACTIVE", "BULK_BUYER", "ONLINE", "CREDIT"],

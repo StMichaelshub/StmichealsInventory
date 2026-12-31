@@ -5,7 +5,7 @@
  */
 import { mongooseConnect } from "@/lib/mongodb";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
-import { describeRoom, findRooms } from "@/lib/hotel";
+import { describeRoom, findRooms, flatsAmong, stayMoney } from "@/lib/hotel";
 import HotelBooking from "@/models/HotelBooking";
 import HotelTableReservation from "@/models/HotelTableReservation";
 
@@ -48,15 +48,21 @@ export default async function handler(req, res) {
         row.stays += 1;
         row.nights += Number(stay.nights || 0);
       }
-      if (stay.status === "completed") row.spent += Number(stay.totalAmount || 0);
+      // Someone who left with a balance only spent what they paid
+      if (stay.status === "completed") row.spent += stay.unpaidReason && !stay.transactionId ? stayMoney(stay).paid : Number(stay.totalAmount || 0);
     }
     for (const table of tables) {
       const row = guest({ name: table.guestName, phone: table.phone, email: table.email, at: table.createdAt });
       if (table.status === "cancelled") row.cancelled += 1;
       else row.tables += 1;
     }
-    for (const room of rooms.map((entry) => describeRoom(entry))) {
+    const { flatOf } = flatsAmong(rooms);
+    const bookingOf = (room) => (room ? describeRoom(room).booking?.bookingId : "");
+    for (const entry of rooms) {
+      const room = describeRoom(entry);
       if (!room.booking?.guestName) continue;
+      // The guest of a whole flat is in the flat, not in each of its rooms
+      if (room.booking.bookingId && bookingOf(flatOf(entry)) === room.booking.bookingId) continue;
       const row = guest({ name: room.booking.guestName, phone: room.booking.guestPhone, email: "", at: room.booking.checkInAt });
       if (room.status === "occupied") row.room = room.name;
     }

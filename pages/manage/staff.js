@@ -326,8 +326,8 @@ export default function StaffPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4 mb-4">
                 <input type="text" name="name" placeholder="Staff Name" value={formData.name} onChange={handleInputChange} className="form-input" required />
                 <input type="password" name="password" placeholder="Password (4 digits)" value={formData.password} maxLength={4} inputMode="numeric" onChange={handleInputChange} className="form-input" required />
-                <select name="location" value={formData.location} onChange={handleInputChange} className="form-select">
-                  <option value="">Select Location</option>
+                <select name="location" value={formData.location} onChange={handleInputChange} className="form-select" aria-label="Location" title="The till shows them only at this location. Admins show at every location.">
+                  <option value="">All locations</option>
                   {locations.map((loc) => <option key={loc} value={loc}>{loc}</option>)}
                 </select>
                 <select name="role" value={formData.role} onChange={handleInputChange} className="form-select">
@@ -381,8 +381,8 @@ export default function StaffPage() {
                             <span className="text-xs text-gray-400">Update photo</span>
                           </div>
                           <input type="text" name="name" value={editForm.name} onChange={handleEditChange} className="form-input w-full" />
-                          <select name="location" value={editForm.location} onChange={handleEditChange} className="form-select w-full">
-                            <option value="">Select Location</option>
+                          <select name="location" value={editForm.location} onChange={handleEditChange} className="form-select w-full" aria-label="Location" title="The till shows them only at this location. Admins show at every location.">
+                            <option value="">All locations</option>
                             {locations.map((loc) => <option key={loc} value={loc}>{loc}</option>)}
                           </select>
                           <select name="role" value={editForm.role} onChange={handleEditChange} className="form-select w-full">
@@ -421,7 +421,7 @@ export default function StaffPage() {
                             </div>
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-gray-600">{toCamelCase(staff.location || "—")}</td>
+                        <td className="px-4 py-3 text-gray-600">{staff.location ? toCamelCase(staff.location) : "All locations"}</td>
                         <td className="px-4 py-3">
                           <span className={`text-xs font-medium px-2 py-1 rounded-full ${staff.role === "admin" || staff.role === "manager" ? "bg-red-100 text-red-700" : "bg-blue-100 text-blue-700"}`}>
                             {toCamelCase(STAFF_ROLE_OPTIONS.find((o) => o.value === staff.role)?.label || staff.role)}

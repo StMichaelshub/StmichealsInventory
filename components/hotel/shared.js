@@ -24,6 +24,12 @@ export const dayRange = (from, to) => {
 };
 export const stampDay = (value) =>
   value ? new Date(value).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Lagos" }) : "";
+/** "14:30" as "2:30 pm", "12:00" as "12 noon" */
+export const timeText = (time) => {
+  const [hour, minute] = String(time || "").split(":").map(Number);
+  if (hour === 12 && !minute) return "12 noon";
+  return `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, "0")}` : ""} ${hour < 12 ? "am" : "pm"}`;
+};
 export const plural = (count, one, many = `${one}s`) => `${formatNumber(count || 0)} ${count === 1 ? one : many}`;
 export const percent = (value) => (value === null || value === undefined ? "—" : `${value}%`);
 export const compactNaira = (value) => {
