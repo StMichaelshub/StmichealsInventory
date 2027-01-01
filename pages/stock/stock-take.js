@@ -4,8 +4,9 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import { useRouter } from "next/router";
 import Layout from "@/components/Layout";
 import { Loader } from "@/components/ui";
+import CountOnPhone from "@/components/stock-take/CountOnPhone";
+import { quantityText } from "@/components/stock-take/products";
 import useProgress from "@/lib/useProgress";
-import { formatCurrency } from "@/lib/format";
 import { getCachedSetup } from "@/lib/setupCache";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
@@ -13,11 +14,8 @@ import {
   faClipboardList,
   faEye,
   faPlay,
-  faCheck,
   faTimes,
   faSearch,
-  faFileExport,
-  faFilter,
 } from "@fortawesome/free-solid-svg-icons";
 
 const EMPTY_CREATE_FORM = {
@@ -311,7 +309,7 @@ export default function StockTakeList() {
                       placeholder="Search by reference, title, or creator..."
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
-                      className="form-input pl-12 placeholder:text-gray-400"
+                      className="form-input !pl-12"
                     />
                   </div>
                   <select
@@ -357,7 +355,7 @@ export default function StockTakeList() {
                         <th className="py-3 px-3 font-semibold text-white">Location</th>
                         <th className="py-3 px-3 font-semibold text-white hidden md:table-cell">Items</th>
                         <th className="py-3 px-3 font-semibold text-white hidden md:table-cell">Progress</th>
-                        <th className="py-3 px-3 font-semibold text-white hidden lg:table-cell">Variance</th>
+                        <th className="py-3 px-3 font-semibold text-white hidden lg:table-cell">Variance (units)</th>
                         <th className="py-3 px-3 font-semibold text-white">Status</th>
                         <th className="py-3 px-3 font-semibold text-white hidden md:table-cell">Date</th>
                         <th className="py-3 px-3 font-semibold text-white text-right">Actions</th>
@@ -370,7 +368,15 @@ export default function StockTakeList() {
                         return (
                           <tr key={st._id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
                             <td className="py-3 px-3 font-mono text-xs theme-accent-text">{st.reference}</td>
-                            <td className="py-3 px-3 font-medium text-gray-900">{st.title}</td>
+                            <td className="py-3 px-3 font-medium text-gray-900">
+                              {st.title}
+                              {st.sentAt && <span className="block text-xs font-normal text-gray-600">Sent from a phone by {st.sentBy}</span>}
+                              {st.sentParts?.length > 0 && (
+                                <span className="block text-xs font-normal text-gray-600">
+                                  {st.sentParts.length} counted part{st.sentParts.length === 1 ? "" : "s"} already sent
+                                </span>
+                              )}
+                            </td>
                             <td className="py-3 px-3 text-gray-600 hidden md:table-cell">{TYPE_LABELS[st.type] || st.type}</td>
                             <td className="py-3 px-3 text-gray-600">{st.locationName}</td>
                             <td className="py-3 px-3 text-gray-600 hidden md:table-cell">{st.countedItems}/{st.totalItems}</td>
@@ -388,7 +394,7 @@ export default function StockTakeList() {
                             <td className="py-3 px-3 hidden lg:table-cell">
                               {st.totalVariance !== 0 ? (
                                 <span className={st.totalVariance > 0 ? "text-green-600" : "text-red-600"}>
-                                  {st.totalVariance > 0 ? "+" : ""}{st.totalVariance}
+                                  {st.totalVariance > 0 ? "+" : ""}{quantityText(st.totalVariance)}
                                 </span>
                               ) : (
                                 <span className="text-gray-400">—</span>
@@ -402,7 +408,14 @@ export default function StockTakeList() {
                             <td className="py-3 px-3 text-gray-500 text-xs hidden md:table-cell">
                               {new Date(st.createdAt).toLocaleDateString()}
                             </td>
-                            <td className="py-3 px-3 text-right">
+                            <td className="py-3 px-3 text-right whitespace-nowrap">
+                              {canResume && st.totalItems > 0 && (
+                                <CountOnPhone
+                                  stockTake={st}
+                                  label={<span className="hidden md:inline text-xs font-semibold uppercase tracking-wide">Phone</span>}
+                                  className="inline-flex items-center gap-2 theme-accent-text transition-opacity hover:opacity-75 px-2 py-1 rounded"
+                                />
+                              )}
                               <button
                                 onClick={() => router.push(`/stock/stock-take/${st._id}`)}
                                 className="inline-flex items-center gap-2 theme-accent-text transition-opacity hover:opacity-75 px-2 py-1 rounded"

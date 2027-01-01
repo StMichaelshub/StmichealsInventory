@@ -1,527 +1,453 @@
 // pages/stock/stock-take/[id].js
 "use client";
-import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/router";
+import Link from "next/link";
 import Layout from "@/components/Layout";
 import { Loader } from "@/components/ui";
+import CountOnPhone from "@/components/stock-take/CountOnPhone";
+import CountTable, { REASON_OPTIONS } from "@/components/stock-take/CountTable";
+import CreateListDialog from "@/components/stock-take/CreateListDialog";
+import PrintSheet from "@/components/stock-take/PrintSheet";
+import { countProducts, plural } from "@/components/stock-take/products";
 import useProgress from "@/lib/useProgress";
+import { downloadCsv } from "@/lib/csv";
 import { formatCurrency } from "@/lib/format";
-import { showConfirmDialog } from "@/lib/dialogs";
-import { showToastMessage } from "@/lib/toast-state";
+import { showConfirmDialog, showToast } from "@/lib/dialogs";
+import { barcodeKey, isCounted, isOpenCount, tidyQuantity } from "@/lib/stockTakeCounts";
 import { useAuth } from "@/lib/useAuth";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowLeft,
-  faPlay,
-  faCheck,
-  faThumbsUp,
-  faSyncAlt,
-  faTimes,
-  faSearch,
-  faDownload,
-  faSave,
-  faExclamationTriangle,
-  faCheckCircle,
   faBalanceScale,
+  faCheck,
+  faCheckCircle,
+  faClipboardList,
+  faDownload,
+  faExclamationTriangle,
+  faPlay,
   faPlus,
   faPrint,
-  faClipboardList,
+  faSave,
+  faSearch,
+  faSyncAlt,
+  faThumbsUp,
+  faTimes,
 } from "@fortawesome/free-solid-svg-icons";
 
 const STATUS_COLORS = {
   draft: "bg-gray-100 text-gray-700",
-  "in-progress": "bg-blue-100 text-blue-700",
-  completed: "bg-yellow-100 text-yellow-700",
-  approved: "bg-green-100 text-green-700",
-  cancelled: "bg-red-100 text-red-700",
+  "in-progress": "bg-blue-100 text-blue-800",
+  completed: "bg-yellow-100 text-yellow-800",
+  approved: "bg-green-100 text-green-800",
+  cancelled: "bg-red-100 text-red-800",
 };
 
-const EMPTY_LIST_FILTERS = {
-  vendorId: "",
-  categoryId: "",
-  shelfLine: "",
+/** How often an open count looks for counts made on phones. */
+const REFRESH_EVERY_MS = 30 * 1000;
+
+const NO_OPTIONS = { vendors: [], categories: [], otherLocations: [], here: "" };
+
+const COUNT_FILTERS = {
+  all: { label: "All products", test: () => true },
+  pending: { label: "Not counted", test: (product) => !product.isCounted },
+  counted: { label: "Counted", test: (product) => product.isCounted },
+  over: { label: "Over (+)", test: (product) => product.hasVariance && product.net > 0 },
+  short: { label: "Short (−)", test: (product) => product.hasVariance && product.net < 0 },
+  match: { label: "Matches", test: (product) => product.isCounted && !product.hasVariance },
 };
 
-const VIEW_MODES = {
-  COUNT: "count",
-  REVIEW: "review",
-};
-
-const REASON_OPTIONS = [
-  "Stock Take",
-  "Damaged",
-  "Expired",
-  "Transfer",
-  "Supplier Shortage",
-  "Theft",
-  "Counting Error",
-  "Other",
+const REVIEW_FILTERS = [
+  { key: "all", label: "All Items", test: () => true, accent: "border-sky-600 text-sky-700", fill: "bg-sky-50" },
+  { key: "different", label: "Discrepancies", test: (product) => product.hasVariance, accent: "border-red-500 text-red-700", fill: "bg-red-50" },
+  { key: "correct", label: "Correct", test: (product) => product.isCounted && !product.hasVariance, accent: "border-green-600 text-green-700", fill: "bg-green-50" },
+  { key: "uncounted", label: "Uncounted", test: (product) => !product.isCounted, accent: "border-gray-600 text-gray-800", fill: "bg-gray-100" },
 ];
 
-function getStockTakeGroupKey(item) {
-  return String(item?.productId || item?._id || "");
-}
-
-function groupStockTakeItems(items = []) {
-  const groupMap = new Map();
-
-  (Array.isArray(items) ? items : []).forEach((item) => {
-    const key = getStockTakeGroupKey(item);
-    if (!key) return;
-
-    const existing = groupMap.get(key) || {
-      key,
-      productName: item.productName || "Unknown product",
-      barcode: item.barcode || "",
-      items: [],
-      standard: null,
-      loose: null,
-    };
-
-    existing.items.push(item);
-    if (item.countType === "loose-units") {
-      existing.loose = item;
-    } else {
-      existing.standard = item;
-      existing.productName = item.productName || existing.productName;
-      existing.barcode = item.barcode || existing.barcode;
-    }
-
-    groupMap.set(key, existing);
-  });
-
-  return Array.from(groupMap.values()).map((group) => ({
-    ...group,
-    primary: group.standard || group.loose || group.items[0],
-    variance: group.items.reduce((sum, item) => (
-      item.countedQty !== null && item.countedQty !== undefined ? sum + Number(item.variance || 0) : sum
-    ), 0),
-    varianceValue: group.items.reduce((sum, item) => (
-      item.countedQty !== null && item.countedQty !== undefined ? sum + Number(item.varianceValue || 0) : sum
-    ), 0),
-    isCounted: group.items.every((item) => item.countedQty !== null && item.countedQty !== undefined),
-    isPartiallyCounted: group.items.some((item) => item.countedQty !== null && item.countedQty !== undefined),
-    hasVariance: group.items.some((item) => item.countedQty !== null && item.countedQty !== undefined && Number(item.variance || 0) !== 0),
-  }));
-}
-
-function formatStockTakeQuantity(value) {
-  const numberValue = Number(value || 0);
-  if (!Number.isFinite(numberValue)) return "0";
-  return String(parseFloat(numberValue.toFixed(2)));
-}
+const notify = (tone, message) => showToast({ title: "Stock take", message, tone });
 
 export default function StockTakeDetail() {
   const router = useRouter();
   const { id } = router.query;
   const { progress, start, onFetch, onProcess, complete } = useProgress();
-  const { isAdmin } = useAuth();
+  const { isAdmin, user } = useAuth();
 
   const [stockTake, setStockTake] = useState(null);
-  const [builderOptions, setBuilderOptions] = useState({ vendors: [], categories: [], shelfLines: [] });
+  const [locationNotes, setLocationNotes] = useState({});
+  const [builderOptions, setBuilderOptions] = useState(NO_OPTIONS);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [actionLoading, setActionLoading] = useState("");
-  const [searchTerm, setSearchTerm] = useState("");
-  const [filterItemStatus, setFilterItemStatus] = useState("all");
-  const [filterVariance, setFilterVariance] = useState("all");
-  const [message, setMessage] = useState({ type: "", text: "" });
-  const [pendingChanges, setPendingChanges] = useState({});
-  const [showCreateListModal, setShowCreateListModal] = useState(false);
-  const [listFilters, setListFilters] = useState(EMPTY_LIST_FILTERS);
-  const [productSearchTerm, setProductSearchTerm] = useState("");
-  const [productSearchResults, setProductSearchResults] = useState([]);
-  const [searchingProducts, setSearchingProducts] = useState(false);
-  const [viewMode, setViewMode] = useState(VIEW_MODES.COUNT);
+  // What was typed here and not saved yet: line id -> { countedQty, reason, seen }
+  const [pending, setPending] = useState({});
+  const [isReview, setIsReview] = useState(false);
+  const [search, setSearch] = useState("");
+  const [countFilter, setCountFilter] = useState("all");
+  const [reviewFilter, setReviewFilter] = useState("all");
   const [bulkReason, setBulkReason] = useState(REASON_OPTIONS[0]);
-  const countInputRefs = useRef({});
+  const [showCreateList, setShowCreateList] = useState(false);
+  const [addTerm, setAddTerm] = useState("");
+  const [addResults, setAddResults] = useState([]);
+  const [searching, setSearching] = useState(false);
 
-  const isEditable = Boolean(stockTake && ["draft", "in-progress"].includes(stockTake.status));
+  const status = stockTake?.status;
+  // Anyone who does stock work can count while it is open. Once finished only an admin can correct it.
+  const isOpen = isOpenCount(stockTake);
+  const isEditable = isOpen || (isAdmin && ["completed", "approved"].includes(status));
+  const isAdminEdit = isEditable && !isOpen;
+  const isApplied = Boolean(stockTake?.adjustmentApplied);
+  // Approving is for someone above the everyday staff role; the server checks this too
+  const canApprove = Boolean(user?.role) && !["staff", "viewer"].includes(user.role);
   const hasItems = Boolean(stockTake?.items?.length);
+  const hasPending = Object.keys(pending).length > 0;
+  const isBusy = saving || Boolean(actionLoading);
 
-  const fetchStockTake = useCallback(async () => {
+  /** Takes a stock take from the server, unless a newer one has already arrived. */
+  const receive = useCallback((data) => {
+    if (data.stockTake) {
+      setStockTake((current) =>
+        current && String(current._id) === String(data.stockTake._id) && new Date(data.stockTake.updatedAt) < new Date(current.updatedAt)
+          ? current
+          : data.stockTake
+      );
+    }
+    if (data.locationNotes) setLocationNotes(data.locationNotes);
+    if (data.builderOptions) setBuilderOptions(data.builderOptions);
+  }, []);
+
+  const load = useCallback(async () => {
     if (!id) return;
-
     try {
       setLoading(true);
       start();
       onFetch();
-      const res = await fetch(`/api/stock-take/${id}`);
-      const data = await res.json();
+      const data = await (await fetch(`/api/stock-take/${id}`)).json();
       onProcess();
-
       if (data.success) {
-        setStockTake(data.stockTake);
-        setBuilderOptions(data.builderOptions || { vendors: [], categories: [], shelfLines: [] });
-      } else {
-        setMessage({ type: "error", text: data.message || "Failed to load stock take" });
-      }
-    } catch (err) {
-      setMessage({ type: "error", text: "Failed to load stock take" });
+        setPending({});
+        receive(data);
+      } else notify("danger", data.message || "Failed to load stock take");
+    } catch {
+      notify("danger", "Failed to load stock take");
     } finally {
       complete();
       setLoading(false);
     }
-  }, [id, start, onFetch, onProcess, complete]);
+  }, [id, start, onFetch, onProcess, complete, receive]);
 
   useEffect(() => {
-    fetchStockTake();
-  }, [fetchStockTake]);
+    load();
+  }, [load]);
+
+  // Opens for counting while it is open, and on the review once it is not (or when it closes, as when a
+  // phone sends it to the manager)
+  const loadedId = stockTake?._id;
+  useEffect(() => {
+    if (loadedId) setIsReview(!isOpen);
+  }, [loadedId, isOpen]);
+
+  // Counts made on phones appear here by themselves while the count is open
+  const latest = useRef({});
+  latest.current = { isBusy, updatedAt: stockTake?.updatedAt };
+  useEffect(() => {
+    if (!id || !isOpen) return undefined;
+    const refresh = async () => {
+      if (document.visibilityState !== "visible" || latest.current.isBusy) return;
+      try {
+        const since = new Date(latest.current.updatedAt).getTime();
+        const data = await (await fetch(`/api/stock-take/${id}?since=${since}`)).json();
+        if (data.success && !data.unchanged) receive(data);
+      } catch {
+        // No connection just now: the next one will do
+      }
+    };
+    const timer = setInterval(refresh, REFRESH_EVERY_MS);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [id, isOpen, receive]);
+
+  // Closing the page with counts typed and not saved asks first
+  useEffect(() => {
+    if (!hasPending) return undefined;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasPending]);
+
+  // It closed (a phone sent it, or someone finished it) with counts typed here that can no longer be saved
+  const unsaved = Object.keys(pending).length;
+  useEffect(() => {
+    if (!loadedId || isEditable || unsaved === 0) return;
+    setPending({});
+    notify("danger", `Counting has closed. ${plural(unsaved, "count")} typed here ${unsaved === 1 ? "was" : "were"} not saved: tell an admin, who can still correct it.`);
+  }, [loadedId, isEditable, unsaved]);
 
   useEffect(() => {
-    if (!message.text) return;
-    showToastMessage({
-      title: "Stock take",
-      text: message.text,
-      fallbackTone: message.type === "error" ? "danger" : "success",
-    });
-    setMessage({ type: "", text: "" });
-  }, [message]);
-
-  useEffect(() => {
-    const query = productSearchTerm.trim();
+    const query = addTerm.trim();
     if (!isEditable || query.length < 2) {
-      setProductSearchResults([]);
-      setSearchingProducts(false);
+      setAddResults([]);
+      setSearching(false);
       return undefined;
     }
-
     const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
+    const timer = setTimeout(async () => {
       try {
-        setSearchingProducts(true);
-        const params = new URLSearchParams({
-          search: query,
-          names: "true",
-          stockManaged: "true",
-          excludeChild: "true",
-        });
-        const res = await fetch(`/api/products?${params.toString()}`, { signal: controller.signal });
+        setSearching(true);
+        const params = new URLSearchParams({ search: query, names: "true", stockManaged: "true", excludeChild: "true" });
+        const res = await fetch(`/api/products?${params}`, { signal: controller.signal });
         const data = await res.json();
-        if (!res.ok || !data.success) {
-          throw new Error(data.message || "Failed to search products");
-        }
-
-        const existingProductIds = new Set((stockTake?.items || []).map((item) => String(item.productId)));
-        const results = (Array.isArray(data.data) ? data.data : [])
-          .filter((product) => !existingProductIds.has(String(product._id)))
-          .slice(0, 8);
-        setProductSearchResults(results);
+        const listed = new Set((stockTake?.items || []).map((item) => String(item.productId)));
+        setAddResults((Array.isArray(data.data) ? data.data : []).filter((product) => !listed.has(String(product._id))).slice(0, 8));
       } catch (err) {
-        if (err.name !== "AbortError") {
-          console.error("Product search failed:", err);
-          setProductSearchResults([]);
-        }
+        if (err.name !== "AbortError") setAddResults([]);
       } finally {
-        setSearchingProducts(false);
+        if (!controller.signal.aborted) setSearching(false);
       }
     }, 250);
-
     return () => {
       controller.abort();
-      window.clearTimeout(timer);
+      clearTimeout(timer);
     };
-  }, [productSearchTerm, isEditable, stockTake?.items]);
+  }, [addTerm, isEditable, stockTake?.items]);
 
-  useEffect(() => {
-    if (!stockTake) return;
+  /* ─── What the page shows ─────────────────────────────────────── */
 
-    if (!isEditable) {
-      setViewMode(VIEW_MODES.REVIEW);
-      return;
-    }
+  const products = useMemo(
+    () =>
+      countProducts(
+        (stockTake?.items || []).map((item) => {
+          const change = pending[item._id];
+          return change ? { ...item, ...change, zeroed: "countedQty" in change ? false : item.zeroed } : item;
+        })
+      ),
+    [stockTake?.items, pending]
+  );
 
-    if (!hasItems) {
-      setViewMode(VIEW_MODES.COUNT);
-    }
-  }, [stockTake, isEditable, hasItems]);
-
-  const getEffectiveItem = useCallback((item) => {
-    const pending = pendingChanges[item._id] || {};
-    const countedQty = Object.prototype.hasOwnProperty.call(pending, "countedQty")
-      ? pending.countedQty
-      : item.countedQty;
-    const reason = Object.prototype.hasOwnProperty.call(pending, "reason")
-      ? pending.reason
-      : (item.reason || "");
-    const variance = countedQty !== null && countedQty !== undefined
-      ? Number(countedQty) - Number(item.systemQty || 0)
-      : null;
-
+  const totals = useMemo(() => {
+    const counted = products.filter((product) => product.isCounted).length;
     return {
-      ...item,
-      countedQty,
-      reason,
-      variance,
-      varianceValue: variance !== null ? variance * Number(item.costPrice || 0) : null,
-      derivedStatus: countedQty !== null && countedQty !== undefined ? "counted" : "pending",
+      products: products.length,
+      counted,
+      half: products.filter((product) => product.isStarted && !product.isCounted).length,
+      left: products.length - counted,
+      percent: products.length ? Math.round((counted / products.length) * 100) : 0,
+      different: products.filter((product) => product.hasVariance).length,
+      value: products.reduce((sum, product) => sum + (product.isStarted ? product.value : 0), 0),
+      // Below zero in the system, and nothing found on the shelf: Zero Uncounted sets these to 0 too
+      belowZero: products.filter(({ main }) => isCounted(main) && main.systemQty < 0 && !(main.countedQty > 0) && !main.zeroed).length,
     };
-  }, [pendingChanges]);
+  }, [products]);
 
-  const filteredItems = useMemo(() => {
-    if (!stockTake?.items) return [];
+  const shownProducts = useMemo(() => {
+    if (isReview) return products.filter(REVIEW_FILTERS.find((filter) => filter.key === reviewFilter).test);
+    const term = search.trim().toLowerCase();
+    return products.filter(
+      (product) =>
+        COUNT_FILTERS[countFilter].test(product) &&
+        (!term || product.name.toLowerCase().includes(term) || product.barcodeKeys.some((key) => key.includes(barcodeKey(term))))
+    );
+  }, [products, isReview, reviewFilter, countFilter, search]);
 
-    return stockTake.items.filter((item) => {
-      const effectiveItem = getEffectiveItem(item);
+  const elsewhere = products.filter((product) => locationNotes[product.productId]).length;
 
-      if (filterItemStatus !== "all" && effectiveItem.derivedStatus !== filterItemStatus) return false;
-      if (filterVariance === "positive" && !(effectiveItem.countedQty !== null && effectiveItem.variance > 0)) return false;
-      if (filterVariance === "negative" && !(effectiveItem.countedQty !== null && effectiveItem.variance < 0)) return false;
-      if (filterVariance === "match" && !(effectiveItem.countedQty !== null && effectiveItem.variance === 0)) return false;
-      if (filterVariance === "uncounted" && effectiveItem.countedQty !== null) return false;
-      if (searchTerm) {
-        const normalizedSearch = searchTerm.toLowerCase();
-        return item.productName?.toLowerCase().includes(normalizedSearch) || item.barcode?.toLowerCase().includes(normalizedSearch);
-      }
+  /* ─── Changing it ─────────────────────────────────────────────── */
 
-      return true;
-    }).map((item) => getEffectiveItem(item));
-  }, [stockTake, filterItemStatus, filterVariance, searchTerm, getEffectiveItem]);
+  const changeLine = (line, change) =>
+    setPending((current) => ({ ...current, [line._id]: { ...current[line._id], ...change } }));
 
-  const reviewItems = useMemo(() => {
-    if (!stockTake?.items) return [];
-    return stockTake.items.map((item) => getEffectiveItem(item));
-  }, [stockTake, getEffectiveItem]);
-
-  const filteredItemGroups = useMemo(() => groupStockTakeItems(filteredItems), [filteredItems]);
-  const reviewItemGroups = useMemo(() => groupStockTakeItems(reviewItems), [reviewItems]);
-
-  const reviewStats = useMemo(() => {
-    const total = reviewItemGroups.length;
-    const discrepancies = reviewItemGroups.filter((group) => group.hasVariance).length;
-    const correct = reviewItemGroups.filter((group) => group.isCounted && !group.hasVariance).length;
-    const uncounted = reviewItemGroups.filter((group) => !group.isPartiallyCounted).length;
-
-    return { total, discrepancies, correct, uncounted };
-  }, [reviewItemGroups]);
-
-  const countStats = useMemo(() => {
-    const total = reviewItemGroups.length;
-    const counted = reviewItemGroups.filter((group) => group.isCounted).length;
-    const partial = reviewItemGroups.filter((group) => group.isPartiallyCounted && !group.isCounted).length;
-    const progress = total > 0 ? Math.round((counted / total) * 100) : 0;
-    const netVariance = reviewItems
-      .filter((item) => item.countedQty !== null && item.countedQty !== undefined)
-      .reduce((sum, item) => sum + Number(item.variance || 0), 0);
-
-    return { total, counted, partial, progress, netVariance };
-  }, [reviewItemGroups, reviewItems]);
-
-  const showMsg = (type, text) => {
-    setMessage({ type, text });
-    setTimeout(() => setMessage({ type: "", text: "" }), 4000);
+  const onCount = (line, countedQty) => {
+    const saved = stockTake.items.find((item) => item._id === line._id);
+    changeLine(line, { countedQty, seen: pending[line._id]?.seen ?? saved.countedAt });
   };
 
-  const handleCountChange = (itemId, value) => {
-    const numVal = value === "" ? null : Number(value);
-    setPendingChanges((prev) => ({
-      ...prev,
-      [itemId]: {
-        ...(prev[itemId] || {}),
-        countedQty: numVal,
-      },
-    }));
+  const onReason = (product, reason) => product.lines.filter(isCounted).forEach((line) => changeLine(line, { reason }));
+
+  const put = async (body) => {
+    const res = await fetch(`/api/stock-take/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return res.json();
   };
 
-  const handleReasonChange = (itemId, value) => {
-    setPendingChanges((prev) => ({
-      ...prev,
-      [itemId]: {
-        ...(prev[itemId] || {}),
-        reason: value,
-      },
-    }));
-  };
-
-  const saveChanges = async () => {
-    const entries = Object.entries(pendingChanges);
-    if (entries.length === 0) return;
-
+  const save = async () => {
     setSaving(true);
     try {
-      const items = entries.map(([_id, data]) => ({ _id, ...data }));
-      const res = await fetch(`/api/stock-take/${id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "update-counts", items }),
+      const sent = pending;
+      const data = await put({
+        action: "update-counts",
+        items: Object.entries(sent).map(([_id, { countedQty, reason, seen }]) => ({ _id, countedQty, reason, seen })),
       });
-      const data = await res.json();
-      if (data.success) {
-        setStockTake(data.stockTake);
-        setPendingChanges({});
-        showMsg("success", `${items.length} update(s) saved successfully`);
-      } else {
-        showMsg("error", data.message);
-      }
-    } catch (err) {
-      showMsg("error", "Failed to save changes");
+      if (!data.success) return notify("danger", data.message);
+      receive(data);
+      // What was typed again while this was on its way stays to be saved
+      setPending((current) => Object.fromEntries(Object.entries(current).filter(([key, change]) => change !== sent[key])));
+      if (data.kept?.length > 0) notify("danger", data.kept.join(". "));
+      else notify("success", data.message);
+    } catch {
+      notify("danger", "Failed to save. Check the connection and try again.");
     } finally {
       setSaving(false);
     }
+    return undefined;
   };
 
-  const performAction = async (action, extra = {}) => {
+  /** Runs an action, asking first when it needs it. True when it worked. */
+  const act = async (action, { ask, ...body } = {}) => {
+    if (ask && !(await showConfirmDialog(ask))) return false;
     setActionLoading(action);
     try {
-      const res = await fetch(`/api/stock-take/${id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, ...extra }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        showMsg("success", data.message);
-        if (data.stockTake) {
-          setStockTake(data.stockTake);
-        } else {
-          await fetchStockTake();
-        }
-        return true;
+      const data = await put({ action, ...body });
+      if (!data.success) {
+        notify("danger", data.message);
+        return false;
       }
-
-      showMsg("error", data.message);
-    } catch (err) {
-      showMsg("error", "Action failed");
+      receive(data);
+      notify("success", data.message);
+      return true;
+    } catch {
+      notify("danger", "That did not go through. Check the connection and try again.");
+      return false;
     } finally {
       setActionLoading("");
     }
-
-    return false;
   };
 
-  const handleAddProduct = async (productId) => {
-    const added = await performAction("add-items", { productIds: [productId] });
-    if (!added) return;
-
-    setProductSearchTerm("");
-    setProductSearchResults([]);
+  const addProduct = async (productId) => {
+    if (!(await act("add-items", { productIds: [productId] }))) return;
+    setAddTerm("");
+    setAddResults([]);
   };
 
-  const handleCreateList = async () => {
-    if (hasItems) {
-      const shouldReplace = await showConfirmDialog({
-        title: "Replace the current list?",
-        message: "Creating a new list will replace the products already on this stock take.",
-        tone: "warning",
-        confirmLabel: "Replace list",
-        cancelLabel: "Keep current list",
-      });
-      if (!shouldReplace) return;
-    }
-
-    const created = await performAction("create-list", {
-      vendorIds: listFilters.vendorId ? [listFilters.vendorId] : [],
-      categoryIds: listFilters.categoryId ? [listFilters.categoryId] : [],
-      shelfLines: listFilters.shelfLine ? [listFilters.shelfLine] : [],
-    });
-    if (!created) return;
-
-    setPendingChanges({});
-    setViewMode(VIEW_MODES.COUNT);
-    setShowCreateListModal(false);
-    setListFilters(EMPTY_LIST_FILTERS);
-  };
-
-  const handleClearList = async () => {
-    const shouldClear = await showConfirmDialog({
-      title: "Clear this list?",
-      message: "All current stock take items and unsaved count entries will be removed.",
-      tone: "danger",
-      confirmLabel: "Clear list",
-      cancelLabel: "Keep list",
-    });
-    if (!shouldClear) return;
-
-    const cleared = await performAction("clear-list");
-    if (!cleared) return;
-
-    setPendingChanges({});
-    setSearchTerm("");
-    setFilterItemStatus("all");
-    setFilterVariance("all");
-  };
-
-  const handleApplyReasonToAll = () => {
-    const discrepancyItems = reviewItems.filter((item) => item.countedQty !== null && item.variance !== 0);
-
-    if (discrepancyItems.length === 0) {
-      showMsg("error", "There are no discrepancy items to update");
-      return;
-    }
-
-    setPendingChanges((prev) => {
-      const next = { ...prev };
-      discrepancyItems.forEach((item) => {
-        next[item._id] = {
-          ...(next[item._id] || {}),
-          reason: bulkReason,
-        };
-      });
-      return next;
-    });
-
-    showMsg("success", `Reason applied to ${discrepancyItems.length} discrepancy item(s)`);
-  };
-
-  const handleZeroUncounted = async () => {
-    const shouldZero = await showConfirmDialog({
-      title: "Zero all uncounted items?",
-      message: "Every uncounted item will be saved with an actual quantity of 0.",
+  const createList = async (filters) => {
+    const ask = hasItems && {
+      title: "Replace the current list?",
+      message: "The products on this stock take, and any counts already made, will be replaced.",
       tone: "warning",
-      confirmLabel: "Zero uncounted",
-      cancelLabel: "Keep uncounted",
+      confirmLabel: "Replace list",
+      cancelLabel: "Keep current list",
+    };
+    if (!(await act("create-list", { ...filters, ask }))) return;
+    setPending({});
+    setShowCreateList(false);
+  };
+
+  const clearList = async () => {
+    const cleared = await act("clear-list", {
+      ask: {
+        title: "Clear this list?",
+        message: "All products and counts on this stock take will be removed.",
+        tone: "danger",
+        confirmLabel: "Clear list",
+        cancelLabel: "Keep list",
+      },
     });
-    if (!shouldZero) return;
-
-    const updated = await performAction("zero-uncounted");
-    if (!updated) return;
-    setPendingChanges({});
-    setViewMode(VIEW_MODES.REVIEW);
+    if (cleared) setPending({});
   };
 
-  const handleRemoveUncounted = async () => {
-    const shouldRemove = await showConfirmDialog({
-      title: "Remove all uncounted items?",
-      message: "Every item without an actual count will be removed from this stock take.",
-      tone: "danger",
-      confirmLabel: "Remove uncounted",
-      cancelLabel: "Keep items",
+  const zeroAll = async () => {
+    const zeroed = await act("zero-all", {
+      ask: {
+        title: "Set every count to 0?",
+        message: isApplied
+          ? "Stock was already adjusted from this count, so stock of every product on it becomes 0 straight away."
+          : "Every product on this stock take is counted as 0. When it is applied, their stock becomes exactly 0.",
+        tone: "danger",
+        confirmLabel: "Set all to 0",
+        cancelLabel: "Keep counts",
+      },
     });
-    if (!shouldRemove) return;
-
-    const updated = await performAction("remove-uncounted");
-    if (!updated) return;
-    setPendingChanges({});
+    if (zeroed) setPending({});
   };
 
-  const exportCSV = () => {
-    if (!stockTake?.items) return;
-    const header = "Product,Barcode,System Qty,Counted Qty,Variance,Variance Value,Status,Reason,Notes\n";
-    const rows = stockTake.items.map((item) => [
-      `"${item.productName}"`,
-      item.barcode,
-      item.systemQty,
-      item.countedQty ?? "",
-      item.variance,
-      item.varianceValue?.toFixed(2),
-      item.status,
-      `"${item.reason || ""}"`,
-      `"${item.notes || ""}"`,
-    ].join(","));
+  const zeroUncounted = () =>
+    act("zero-uncounted", {
+      ask: {
+        title: "Set what was not counted to 0?",
+        message:
+          "Everything not counted, and anything whose stock has gone below zero, is set to 0. When the stock take is applied their stock becomes exactly 0, even if some sold in the meantime.",
+        tone: "warning",
+        confirmLabel: "Set to 0",
+        cancelLabel: "Go back",
+      },
+    });
 
-    const csv = header + rows.join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `stock-take-${stockTake.reference}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  const removeUncounted = () =>
+    act("remove-uncounted", {
+      ask: {
+        title: "Remove what was not counted?",
+        message: "Products nobody counted are taken off this stock take, and their stock does not change.",
+        tone: "danger",
+        confirmLabel: "Remove",
+        cancelLabel: "Keep them",
+      },
+    });
+
+  const completeCount = () =>
+    act("complete", {
+      ask: {
+        title: "Complete stock take?",
+        message: "Counting closes, and it waits for approval. Check the discrepancies first.",
+        tone: "warning",
+        confirmLabel: "Complete stock take",
+        cancelLabel: "Keep reviewing",
+      },
+    });
+
+  const applyAdjustments = () =>
+    act("apply-adjustments", {
+      ask: {
+        title: "Adjust stock?",
+        message: `Stock changes for ${plural(totals.different, "product")} by the difference this count found. Sales and deliveries since the count are kept.`,
+        tone: "danger",
+        confirmLabel: "Adjust stock",
+        cancelLabel: "Cancel",
+      },
+    });
+
+  const cancelStockTake = () =>
+    act("cancel", {
+      ask: {
+        title: "Cancel stock take?",
+        message: "Counting stops and stock does not change. It cannot be opened again.",
+        tone: "danger",
+        confirmLabel: "Cancel stock take",
+        cancelLabel: "Keep stock take",
+      },
+    });
+
+  const applyReasonToAll = () => {
+    const different = products.filter((product) => product.hasVariance);
+    if (different.length === 0) return notify("danger", "There are no discrepancies to give a reason for");
+    different.forEach((product) => onReason(product, bulkReason));
+    return notify("success", `Reason set for ${plural(different.length, "product")}. Press Save to keep it.`);
   };
 
-  const handlePrint = () => {
-    window.print();
-  };
+  const exportCsv = () =>
+    downloadCsv(`stock-take-${stockTake.reference}.csv`, [
+      ["Product", "Barcode", "System", "Counted", "Difference (units)", "Difference value", "Status", "Counted by", "Reason", "Notes"],
+      ...products.map((product) => [
+        product.name,
+        product.barcodes.join(" "),
+        product.systemText,
+        product.countText,
+        product.isStarted ? tidyQuantity(product.net * (product.isPack ? product.size : 1)) : "",
+        product.isStarted ? product.value.toFixed(2) : "",
+        product.isCounted ? "Counted" : product.isStarted ? "Half counted" : "Not counted",
+        [...new Set(product.countedBy)].join(", "),
+        product.hasVariance ? product.lines.map((line) => line.reason).find(Boolean) || "" : "",
+        [locationNotes[product.productId], ...new Set(product.lines.map((line) => line.notes))].filter(Boolean).join(". "),
+      ]),
+    ]);
+
+  /* ─── The page ────────────────────────────────────────────────── */
 
   if (loading) {
     return (
@@ -538,7 +464,7 @@ export default function StockTakeDetail() {
       <Layout>
         <div className="page-container">
           <div className="page-content text-center py-20">
-            <p className="text-gray-500 text-lg">Stock take not found</p>
+            <p className="text-gray-600 text-lg">Stock take not found</p>
             <button onClick={() => router.push("/stock/stock-take")} className="btn-action-primary mt-4">
               Back to Stock Takes
             </button>
@@ -548,181 +474,130 @@ export default function StockTakeDetail() {
     );
   }
 
-  const hasPending = Object.keys(pendingChanges).length > 0;
-  const progressPct = countStats.progress;
-  const isReviewMode = viewMode === VIEW_MODES.REVIEW;
-  const canCompleteInReview = isAdmin && stockTake.status === "in-progress" && hasItems;
+  const button = "flex items-center gap-2 text-sm disabled:cursor-not-allowed disabled:opacity-50";
 
   return (
     <Layout>
       <div className="page-container">
         <div className="page-content">
-          <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4 mb-6">
-            <div>
-              <button
-                onClick={() => router.push("/stock/stock-take")}
-                className="text-blue-600 hover:text-blue-800 text-sm mb-2 flex items-center gap-1"
-              >
+          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 mb-6">
+            <div className="min-w-0">
+              <Link href="/stock/stock-take" className="text-blue-700 hover:text-blue-800 text-sm mb-2 inline-flex items-center gap-1">
                 <FontAwesomeIcon icon={faArrowLeft} className="w-3 h-3" /> Back to Stock Takes
-              </button>
+              </Link>
               <h1 className="page-title">{stockTake.title}</h1>
-              <div className="flex flex-wrap items-center gap-3 mt-2">
-                <span className="font-mono text-sm text-blue-600 bg-blue-50 px-2 py-0.5 rounded">
-                  {stockTake.reference}
-                </span>
-                <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${STATUS_COLORS[stockTake.status]}`}>
-                  {stockTake.status}
-                </span>
-                <span className="text-sm text-gray-500">{stockTake.locationName}</span>
-                <span className="text-sm text-gray-400">
-                  Created {new Date(stockTake.createdAt).toLocaleDateString()} by {stockTake.createdBy}
-                </span>
+              <div className="flex flex-wrap items-center gap-3 mt-2 text-sm text-gray-600">
+                <span className="font-mono text-blue-700 bg-blue-50 px-2 py-0.5 rounded">{stockTake.reference}</span>
+                <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${STATUS_COLORS[status]}`}>{status}</span>
+                <span>{stockTake.locationName}</span>
+                <span>Created {new Date(stockTake.createdAt).toLocaleDateString("en-GB")} by {stockTake.createdBy}</span>
               </div>
-              {stockTake.description && <p className="text-sm text-gray-500 mt-1">{stockTake.description}</p>}
+              {stockTake.description && <p className="text-sm text-gray-600 mt-1">{stockTake.description}</p>}
+              {stockTake.sentFrom && (
+                <Link href={`/stock/stock-take/${stockTake.sentFrom}`} className="mt-1 inline-block text-sm text-blue-700 underline">
+                  Open the stock take it came from
+                </Link>
+              )}
+              {!stockTake.sentFrom && stockTake.sentAt && (
+                <p className="text-sm text-gray-600 mt-1">
+                  Sent from a phone by {stockTake.sentBy} on {new Date(stockTake.sentAt).toLocaleString("en-GB")}
+                </p>
+              )}
+              {stockTake.sentParts?.length > 0 && (
+                <p className="text-sm text-gray-600 mt-1">
+                  Already sent from a phone:{" "}
+                  {stockTake.sentParts.map((part, index) => (
+                    <span key={part.stockTake}>
+                      {index > 0 && ", "}
+                      <Link href={`/stock/stock-take/${part.stockTake}`} className="text-blue-700 underline">{part.reference}</Link>{" "}
+                      ({plural(part.products, "product")} by {part.by})
+                    </span>
+                  ))}
+                </p>
+              )}
+              {isAdminEdit && (
+                <p className="mt-2 inline-block rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm text-amber-900">
+                  This stock take is {status}. As an admin you can still correct it.{" "}
+                  {isApplied ? "Stock follows as soon as you save." : "Your corrections are used when stock is adjusted."}
+                </p>
+              )}
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2 lg:justify-end">
               {isEditable && hasPending && (
-                <button
-                  onClick={saveChanges}
-                  disabled={saving}
-                  className="btn-action-success flex items-center gap-2 text-sm"
-                >
+                <button onClick={save} disabled={isBusy} className={`btn-action-success ${button}`}>
                   <FontAwesomeIcon icon={faSave} className="w-3.5 h-3.5" />
-                  {saving ? "Saving..." : `Save (${Object.keys(pendingChanges).length})`}
+                  {saving ? "Saving..." : `Save (${Object.keys(pending).length})`}
                 </button>
               )}
-              {isEditable && hasItems && !isReviewMode && (
-                <button
-                  onClick={() => {
-                    setSearchTerm("");
-                    setFilterItemStatus("all");
-                    setFilterVariance("all");
-                    setViewMode(VIEW_MODES.REVIEW);
-                  }}
-                  className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 text-sm font-medium transition-colors"
-                >
+              {isOpen && hasItems && <CountOnPhone stockTake={stockTake} className={`btn-action ${button}`} />}
+              {isEditable && hasItems && !isReview && (
+                <button onClick={() => setIsReview(true)} className={`btn-action-primary ${button}`}>
                   <FontAwesomeIcon icon={faCheck} className="w-3.5 h-3.5" />
                   Review Stocktake
                 </button>
               )}
-              {isEditable && hasItems && isReviewMode && (
-                <button
-                  onClick={() => setViewMode(VIEW_MODES.COUNT)}
-                  className="btn-action flex items-center gap-2 text-sm"
-                >
+              {isEditable && hasItems && isReview && (
+                <button onClick={() => setIsReview(false)} className={`btn-action ${button}`}>
                   <FontAwesomeIcon icon={faPlay} className="w-3.5 h-3.5" />
-                  Resume
+                  {isOpen ? "Resume" : "Edit Counts"}
                 </button>
               )}
-              {stockTake.status === "draft" && hasItems && !isReviewMode && (
-                <button
-                  onClick={() => performAction("start")}
-                  disabled={!!actionLoading}
-                  className="btn-action-primary flex items-center gap-2 text-sm"
-                >
+              {status === "draft" && hasItems && !isReview && (
+                <button onClick={() => act("start")} disabled={isBusy} className={`btn-action-primary ${button}`}>
                   <FontAwesomeIcon icon={faPlay} className="w-3.5 h-3.5" />
                   Start Counting
                 </button>
               )}
-              {isAdmin && !isReviewMode && (stockTake.status === "draft" || stockTake.status === "in-progress") && (
-                <button
-                  onClick={async () => {
-                    const shouldZero = await showConfirmDialog({
-                      title: "Zero all counts?",
-                      message: "This sets every item's counted quantity to 0.",
-                      tone: "danger",
-                      confirmLabel: "Zero all counts",
-                      cancelLabel: "Keep counts",
-                    });
-                    if (!shouldZero) return;
-                    performAction("zero-all");
-                  }}
-                  disabled={!!actionLoading}
-                  className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 text-sm font-medium transition-colors"
-                >
+              {isAdmin && isEditable && !isReview && (
+                <button onClick={zeroAll} disabled={isBusy} className={`btn-action btn-action-danger ${button}`}>
                   <FontAwesomeIcon icon={faExclamationTriangle} className="w-3.5 h-3.5" />
                   {actionLoading === "zero-all" ? "Zeroing..." : "Zero All Stock"}
                 </button>
               )}
-              {canCompleteInReview && isReviewMode && (
+              {isAdmin && isReview && status === "in-progress" && hasItems && (
                 <button
-                  onClick={async () => {
-                    const shouldComplete = await showConfirmDialog({
-                      title: "Complete stock take?",
-                      message: "Ensure all discrepancies are reviewed before finalizing.",
-                      tone: "warning",
-                      confirmLabel: "Complete stock take",
-                      cancelLabel: "Keep reviewing",
-                    });
-                    if (!shouldComplete) return;
-                    performAction("complete");
-                  }}
-                  disabled={!!actionLoading || hasPending || reviewStats.uncounted > 0}
-                  className="btn-action-primary flex items-center gap-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={completeCount}
+                  disabled={isBusy || hasPending || totals.left > 0}
+                  title={hasPending ? "Save your changes first" : totals.left > 0 ? "Count, zero or remove what is not counted first" : undefined}
+                  className={`btn-action-primary ${button}`}
                 >
                   <FontAwesomeIcon icon={faCheck} className="w-3.5 h-3.5" />
                   Complete Stocktake
                 </button>
               )}
-              {stockTake.status === "completed" && (
-                <button
-                  onClick={() => performAction("approve")}
-                  disabled={!!actionLoading}
-                  className="btn-action-success flex items-center gap-2 text-sm"
-                >
+              {status === "completed" && canApprove && (
+                <button onClick={() => act("approve")} disabled={isBusy || hasPending} className={`btn-action-success ${button}`}>
                   <FontAwesomeIcon icon={faThumbsUp} className="w-3.5 h-3.5" />
                   Approve
                 </button>
               )}
-              {stockTake.status === "approved" && !stockTake.adjustmentApplied && (
-                <button
-                  onClick={async () => {
-                    const shouldApply = await showConfirmDialog({
-                      title: "Apply inventory adjustments?",
-                      message: "All variance adjustments will be applied to inventory and cannot be undone.",
-                      tone: "danger",
-                      confirmLabel: "Apply adjustments",
-                      cancelLabel: "Cancel",
-                    });
-                    if (!shouldApply) return;
-                    performAction("apply-adjustments");
-                  }}
-                  disabled={!!actionLoading}
-                  className="bg-orange-600 hover:bg-orange-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 text-sm font-medium transition-colors"
-                >
+              {status === "approved" && !isApplied && canApprove && (
+                <button onClick={applyAdjustments} disabled={isBusy || hasPending} className={`btn-action-primary ${button}`}>
                   <FontAwesomeIcon icon={faSyncAlt} className="w-3.5 h-3.5" />
                   Apply Adjustments
                 </button>
               )}
-              {stockTake.adjustmentApplied && (
-                <span className="inline-flex items-center gap-1 text-green-700 bg-green-50 px-3 py-2 rounded-lg text-sm font-medium border border-green-200">
+              {isApplied && (
+                <span className="inline-flex items-center gap-1 text-green-800 bg-green-50 px-3 py-2 rounded-lg text-sm font-medium border border-green-300">
                   <FontAwesomeIcon icon={faCheckCircle} className="w-4 h-4" />
                   Adjustments Applied
                 </span>
               )}
               {hasItems && (
-                <button onClick={exportCSV} className="btn-action flex items-center gap-2 text-sm">
-                  <FontAwesomeIcon icon={faDownload} className="w-3.5 h-3.5" />
-                  Export CSV
-                </button>
+                <>
+                  <button onClick={() => window.print()} className={`btn-action ${button}`}>
+                    <FontAwesomeIcon icon={faPrint} className="w-3.5 h-3.5" />
+                    {isReview ? "Print Result" : "Print Count Sheet"}
+                  </button>
+                  <button onClick={exportCsv} className={`btn-action ${button}`}>
+                    <FontAwesomeIcon icon={faDownload} className="w-3.5 h-3.5" />
+                    Export CSV
+                  </button>
+                </>
               )}
-              {!isReviewMode && !stockTake.adjustmentApplied && !["approved", "cancelled"].includes(stockTake.status) && (
-                <button
-                  onClick={async () => {
-                    const shouldCancel = await showConfirmDialog({
-                      title: "Cancel stock take?",
-                      message: "The current stock take will be cancelled.",
-                      tone: "danger",
-                      confirmLabel: "Cancel stock take",
-                      cancelLabel: "Keep stock take",
-                    });
-                    if (!shouldCancel) return;
-                    performAction("cancel");
-                  }}
-                  disabled={!!actionLoading}
-                  className="btn-action btn-action-danger flex items-center gap-2 text-sm"
-                >
+              {canApprove && !isReview && !isApplied && ["draft", "in-progress", "completed"].includes(status) && (
+                <button onClick={cancelStockTake} disabled={isBusy} className={`btn-action btn-action-danger ${button}`}>
                   <FontAwesomeIcon icon={faTimes} className="w-3.5 h-3.5" />
                   Cancel
                 </button>
@@ -730,76 +605,73 @@ export default function StockTakeDetail() {
             </div>
           </div>
 
-          {isEditable && !isReviewMode && (
+          {isEditable && !isReview && (
             <div className="content-card mb-6">
               <div className="flex flex-col xl:flex-row gap-4 xl:items-start xl:justify-between">
                 <div className="flex-1">
-                  <div className="relative flex gap-2">
-                    <FontAwesomeIcon icon={faSearch} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
+                  <div className="relative">
+                    <FontAwesomeIcon icon={faSearch} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 w-4 h-4" />
                     <input
                       type="text"
-                      value={productSearchTerm}
-                      onChange={(e) => setProductSearchTerm(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && productSearchResults[0]) {
-                          e.preventDefault();
-                          handleAddProduct(productSearchResults[0]._id);
+                      value={addTerm}
+                      onChange={(event) => setAddTerm(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && addResults[0]) {
+                          event.preventDefault();
+                          addProduct(addResults[0]._id);
                         }
                       }}
                       placeholder="Search for products to add by name or barcode..."
-                      className="form-input pl-12 placeholder:text-gray-400"
+                      className="form-input !pl-12"
                     />
-
-                    {(searchingProducts || productSearchResults.length > 0 || productSearchTerm.trim().length >= 2) && (
+                    {addTerm.trim().length >= 2 && (
                       <div className="absolute z-20 mt-2 w-full overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
-                        {searchingProducts ? (
-                          <div className="px-4 py-3 text-sm text-gray-500">Searching products...</div>
-                        ) : productSearchResults.length > 0 ? (
-                          productSearchResults.map((product) => (
+                        {addResults.length === 0 ? (
+                          <div className="px-4 py-3 text-sm text-gray-600">
+                            {searching ? "Searching products..." : "No other products match. They may already be on the list."}
+                          </div>
+                        ) : (
+                          addResults.map((product) => (
                             <button
                               key={product._id}
                               type="button"
-                              onClick={() => handleAddProduct(product._id)}
-                              className="flex w-full items-center justify-between gap-3 border-b border-gray-100 px-4 py-3 text-left transition-colors hover:bg-gray-50 last:border-b-0"
+                              onClick={() => addProduct(product._id)}
+                              className="flex w-full items-center justify-between gap-3 border-b border-gray-100 px-4 py-3 text-left hover:bg-gray-50 last:border-b-0"
                             >
-                              <div>
-                                <div className="font-medium text-gray-900">{product.name}</div>
-                                <div className="text-xs text-gray-500">{product.barcode || "No barcode"}</div>
-                              </div>
+                              <span>
+                                <span className="block font-medium text-gray-900">{product.name}</span>
+                                <span className="block text-xs text-gray-600">{product.barcode || "No barcode"}</span>
+                              </span>
                               <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">
                                 <FontAwesomeIcon icon={faPlus} className="w-3 h-3" />
                                 Add
                               </span>
                             </button>
                           ))
-                        ) : (
-                          <div className="px-4 py-3 text-sm text-gray-500">No matching products found.</div>
                         )}
                       </div>
                     )}
                   </div>
-                  <p className="mt-2 text-xs text-gray-500">
-                    Add a single product from search, or use Create List to build a stock take by vendor, category, shelf line, or all products.
+                  <p className="mt-2 text-sm text-gray-600">
+                    Add one product from search, or use Create List for everything kept at {stockTake.locationName}. Let the tills finish syncing their
+                    sales before you count.
                   </p>
                 </div>
-
                 <div className="flex flex-wrap gap-2 xl:justify-end">
-                  <button onClick={handlePrint} className="btn-action flex items-center gap-2 text-sm">
-                    <FontAwesomeIcon icon={faPrint} className="w-3.5 h-3.5" />
-                    Print
-                  </button>
                   <button
-                    onClick={handleClearList}
-                    disabled={!hasItems || !!actionLoading}
-                    className="btn-action flex items-center gap-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={clearList}
+                    disabled={!hasItems || isBusy || isApplied}
+                    title={isApplied ? "Stock was already adjusted from this list" : undefined}
+                    className={`btn-action ${button}`}
                   >
                     <FontAwesomeIcon icon={faTimes} className="w-3.5 h-3.5" />
                     Clear List
                   </button>
                   <button
-                    onClick={() => setShowCreateListModal(true)}
-                    disabled={!!actionLoading}
-                    className="btn-action-primary flex items-center gap-2 text-sm"
+                    onClick={() => setShowCreateList(true)}
+                    disabled={isBusy || isApplied}
+                    title={isApplied ? "Stock was already adjusted from this list" : undefined}
+                    className={`btn-action-primary ${button}`}
                   >
                     <FontAwesomeIcon icon={faClipboardList} className="w-3.5 h-3.5" />
                     Create List
@@ -809,560 +681,153 @@ export default function StockTakeDetail() {
             </div>
           )}
 
-          {!isReviewMode && isEditable && !hasItems ? (
-            <div className="content-card py-16">
-              <div className="grid gap-10 text-center md:grid-cols-2 md:items-start">
-                <div>
-                  <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full border-4 border-gray-200 text-gray-300">
-                    <FontAwesomeIcon icon={faSearch} className="w-9 h-9" />
-                  </div>
-                  <h2 className="text-2xl font-semibold text-gray-700">Search products</h2>
-                  <p className="mt-2 text-sm text-gray-400">
-                    Search by product name or barcode to add only the products you want to count.
-                  </p>
-                </div>
-                <div>
-                  <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full border-4 border-gray-200 text-gray-300">
-                    <FontAwesomeIcon icon={faClipboardList} className="w-9 h-9" />
-                  </div>
-                  <h2 className="text-2xl font-semibold text-gray-700">Create a list</h2>
-                  <p className="mt-2 text-sm text-gray-400">
-                    Build the stock take from all products, or narrow it by vendor, category, or shelf line before counting starts.
-                  </p>
-                </div>
-              </div>
-            </div>
-          ) : isReviewMode ? (
-            <>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+          {elsewhere > 0 && isOpen && (
+            <p className="mb-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              <strong>{plural(elsewhere, "product")} here {elsewhere === 1 ? "is" : "are"} also kept at another location.</strong> The system keeps
+              one quantity for every location, so count {elsewhere === 1 ? "it" : "them"} in each place and enter the total.
+            </p>
+          )}
+
+          {!hasItems && !isReview ? (
+            <div className="content-card py-14">
+              <div className="grid gap-10 text-center md:grid-cols-2">
                 {[
-                  { label: "All Items", value: reviewStats.total, accent: "border-sky-500 text-sky-600" },
-                  { label: "Discrepancies", value: reviewStats.discrepancies, accent: "border-red-400 text-red-500" },
-                  { label: "Correct", value: reviewStats.correct, accent: "border-green-400 text-green-500" },
-                  { label: "Uncounted", value: reviewStats.uncounted, accent: "border-gray-700 text-gray-800" },
-                ].map((card) => (
-                  <div key={card.label} className={`rounded-xl border-2 bg-white px-6 py-5 text-center ${card.accent}`}>
-                    <div className="text-xs font-semibold uppercase tracking-[0.25em] text-gray-400">Showing</div>
-                    <div className={`mt-3 text-4xl font-light ${card.accent.split(" ").at(-1) || "text-gray-900"}`}>{card.value}</div>
-                    <div className="mt-3 text-lg font-medium uppercase tracking-wide text-gray-700">{card.label}</div>
+                  [faClipboardList, "Create a list", `Lists every product kept at ${stockTake.locationName}. You can narrow it by vendor or category.`],
+                  [faSearch, "Search products", "Search by name or barcode to add only the products you want to count."],
+                ].map(([icon, title, text]) => (
+                  <div key={title}>
+                    <FontAwesomeIcon icon={icon} className="mb-4 h-10 w-10 text-gray-400" />
+                    <h2 className="text-xl font-semibold text-gray-800">{title}</h2>
+                    <p className="mt-2 text-sm text-gray-600">{text}</p>
                   </div>
                 ))}
               </div>
-
-              <div className="content-card mb-4">
-                <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-                  {isEditable ? (
-                    <div className="flex flex-col gap-3 md:flex-row md:items-center">
-                      <select
-                        value={bulkReason}
-                        onChange={(e) => setBulkReason(e.target.value)}
-                        className="form-select w-full md:w-52"
+            </div>
+          ) : (
+            <>
+              {isReview ? (
+                <>
+                  <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+                    {REVIEW_FILTERS.map((card) => (
+                      <button
+                        key={card.key}
+                        type="button"
+                        onClick={() => setReviewFilter(card.key)}
+                        aria-pressed={reviewFilter === card.key}
+                        className={`rounded-xl border-2 px-4 py-4 text-center transition hover:shadow-md ${card.accent} ${
+                          reviewFilter === card.key ? `${card.fill} shadow-md` : "bg-white"
+                        }`}
                       >
-                        {REASON_OPTIONS.map((reason) => (
-                          <option key={reason} value={reason}>{reason}</option>
-                        ))}
-                      </select>
-                      <button onClick={handleApplyReasonToAll} className="btn-action-primary text-sm px-5 py-2.5">
-                        Apply To All
+                        <span className="block text-3xl font-semibold">{products.filter(card.test).length}</span>
+                        <span className="mt-1 block text-sm font-semibold text-gray-700">{card.label}</span>
+                        <span className="mt-1 block text-xs text-gray-600">{reviewFilter === card.key ? "Shown below" : "Show"}</span>
                       </button>
-                    </div>
-                  ) : <div />}
-
-                  <div className="flex flex-wrap gap-2 xl:justify-end">
-                    {isEditable && (
-                      <>
-                        <button
-                          onClick={handleZeroUncounted}
-                          disabled={reviewStats.uncounted === 0 || !!actionLoading}
-                          className="btn-action text-sm disabled:cursor-not-allowed disabled:opacity-50"
-                        >
+                    ))}
+                  </div>
+                  {isEditable && (
+                    <div className="content-card mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                        <label htmlFor="bulk-reason" className="text-sm font-medium text-gray-700">One reason for every discrepancy</label>
+                        <select id="bulk-reason" value={bulkReason} onChange={(event) => setBulkReason(event.target.value)} className="form-select w-full sm:w-52">
+                          {REASON_OPTIONS.map((reason) => (
+                            <option key={reason} value={reason}>{reason}</option>
+                          ))}
+                        </select>
+                        <button onClick={applyReasonToAll} disabled={totals.different === 0} className={`btn-action ${button}`}>Apply To All</button>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button onClick={zeroUncounted} disabled={isBusy || hasPending || (totals.left === 0 && totals.belowZero === 0)} className={`btn-action ${button}`}>
                           Zero Uncounted
                         </button>
                         <button
-                          onClick={handleRemoveUncounted}
-                          disabled={reviewStats.uncounted === 0 || !!actionLoading}
-                          className="btn-action text-sm disabled:cursor-not-allowed disabled:opacity-50"
+                          onClick={removeUncounted}
+                          disabled={isBusy || hasPending || products.every((product) => product.isStarted)}
+                          className={`btn-action ${button}`}
                         >
                           Remove Uncounted
                         </button>
-                      </>
-                    )}
-                    <button onClick={handlePrint} className="btn-action text-sm">
-                      Print
-                    </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+                    {[
+                      ["Products", totals.products],
+                      ["Counted", totals.counted],
+                      ["Half counted", totals.half],
+                      ["Different", totals.different],
+                      ["Difference value", `${totals.value < 0 ? "−" : totals.value > 0 ? "+" : ""}${formatCurrency(Math.abs(totals.value))}`],
+                    ].map(([label, value]) => (
+                      <div key={label} className="bg-white border border-gray-200 rounded-lg p-3 text-center last:col-span-2 md:last:col-span-1">
+                        <div className="text-lg font-bold text-gray-900">{value}</div>
+                        <div className="text-xs text-gray-600 mt-0.5">{label}</div>
+                      </div>
+                    ))}
                   </div>
-                </div>
-              </div>
+                  <div className="mb-6">
+                    <div className="flex items-center justify-between mb-1 text-sm text-gray-600">
+                      <span>Counting progress</span>
+                      <span className="font-medium text-gray-800">{totals.counted} of {totals.products} ({totals.percent}%)</span>
+                    </div>
+                    <div className="theme-progress-track h-2.5">
+                      <div
+                        className={`h-2.5 rounded-full transition-all duration-500 ${totals.percent === 100 ? "theme-progress-fill-success" : "theme-progress-fill"}`}
+                        style={{ width: `${totals.percent}%` }}
+                      />
+                    </div>
+                  </div>
+                  <div className="content-card mb-4 flex flex-col md:flex-row gap-3">
+                    <div className="relative flex-1">
+                      <FontAwesomeIcon icon={faSearch} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 w-4 h-4" />
+                      <input
+                        type="text"
+                        placeholder="Find a product on this list..."
+                        value={search}
+                        onChange={(event) => setSearch(event.target.value)}
+                        className="form-input !pl-12"
+                      />
+                    </div>
+                    <select value={countFilter} onChange={(event) => setCountFilter(event.target.value)} aria-label="Show" className="form-select w-full md:w-48">
+                      {Object.entries(COUNT_FILTERS).map(([key, filter]) => (
+                        <option key={key} value={key}>{filter.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              )}
 
               <div className="content-card overflow-x-auto">
-                <table className="w-full min-w-[980px] text-sm">
-                  <thead>
-                    <tr className="border-b-2 border-gray-200 text-left">
-                      <th className="py-2 px-2 font-semibold text-gray-600 w-8">#</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600">Product</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600 hidden md:table-cell">Barcode</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600 text-center">Expected Stock</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600 text-center">Actual Stock</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600 text-center">Variance</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600 text-right hidden lg:table-cell">Variance Value</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600 text-center">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {reviewItemGroups.map((group, index) => {
-                      const standardItem = group.standard || group.primary;
-                      const looseItem = group.loose;
-                      const hasPackAndLoose = Boolean(group.standard && group.loose);
-                      const discrepantItems = group.items.filter((item) => (
-                        item.countedQty !== null && item.countedQty !== undefined && Number(item.variance || 0) !== 0
-                      ));
-
-                      return (
-                        <Fragment key={group.key}>
-                          <tr className={`border-b border-gray-100 transition-colors ${
-                            group.hasVariance
-                              ? group.variance > 0
-                                ? "bg-green-50/40"
-                                : "bg-red-50/40"
-                              : "hover:bg-gray-50"
-                          }`}>
-                            <td className="py-2 px-2 text-gray-400 text-xs">{index + 1}</td>
-                            <td className="py-2 px-2">
-                              <div className="font-medium text-gray-900 text-sm">
-                                {group.productName}
-                                {hasPackAndLoose && (
-                                  <span className="ml-2 rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-semibold text-orange-700">
-                                    Pack + each
-                                  </span>
-                                )}
-                              </div>
-                              {hasPackAndLoose && (
-                                <div className="mt-1 text-xs text-gray-500">
-                                  {looseItem.qtyPerPack || standardItem.qtyPerPack || 1} each per pack
-                                </div>
-                              )}
-                            </td>
-                            <td className="py-2 px-2 font-mono text-xs text-gray-500 hidden md:table-cell">{group.barcode || "—"}</td>
-                            <td className="py-2 px-2 text-center font-medium text-gray-700">
-                              {hasPackAndLoose ? (
-                                <div className="space-y-1 text-xs">
-                                  <div>Pack: {formatStockTakeQuantity(standardItem.systemQty)}</div>
-                                  <div>Each: {formatStockTakeQuantity(looseItem.systemQty)}</div>
-                                </div>
-                              ) : formatStockTakeQuantity(group.primary.systemQty)}
-                            </td>
-                            <td className="py-2 px-2 text-center font-medium text-gray-900">
-                              {hasPackAndLoose ? (
-                                <div className="space-y-1 text-xs">
-                                  <div>Pack: {standardItem.countedQty ?? "—"}</div>
-                                  <div>Each: {looseItem.countedQty ?? "—"}</div>
-                                </div>
-                              ) : group.primary.countedQty ?? "—"}
-                            </td>
-                            <td className="py-2 px-2 text-center">
-                              {group.isPartiallyCounted ? (
-                                <span className={`font-bold ${
-                                  group.variance > 0 ? "text-green-600" : group.variance < 0 ? "text-red-600" : "text-gray-500"
-                                }`}>
-                                  {group.variance > 0 ? "+" : ""}
-                                  {formatStockTakeQuantity(group.variance)}
-                                </span>
-                              ) : (
-                                <span className="text-gray-300">—</span>
-                              )}
-                            </td>
-                            <td className="py-2 px-2 text-right hidden lg:table-cell">
-                              {group.hasVariance ? (
-                                <span className={group.variance > 0 ? "text-green-600" : "text-red-600"}>
-                                  {formatCurrency(Math.abs(group.varianceValue || 0))}
-                                </span>
-                              ) : (
-                                <span className="text-gray-300">—</span>
-                              )}
-                            </td>
-                            <td className="py-2 px-2 text-center">
-                              <span className={`inline-flex w-2 h-2 rounded-full ${group.isCounted ? "bg-green-500" : group.isPartiallyCounted ? "bg-yellow-500" : "bg-gray-300"}`} />
-                            </td>
-                          </tr>
-                          {discrepantItems.length > 0 && (
-                            <tr className="bg-gray-50/80 border-b border-gray-100">
-                              <td colSpan={3} className="px-2 py-3 text-sm text-gray-500 text-right">
-                                The reason for the difference is
-                              </td>
-                              <td colSpan={5} className="px-2 py-3">
-                                <div className="flex flex-col items-end gap-2">
-                                  {discrepantItems.map((item) => (
-                                    <div key={item._id} className="flex w-full max-w-md items-center gap-2">
-                                      {hasPackAndLoose && (
-                                        <span className="w-14 text-right text-xs font-semibold text-gray-500">
-                                          {item.countType === "loose-units" ? "Each" : "Pack"}
-                                        </span>
-                                      )}
-                                      <select
-                                        value={item.reason || REASON_OPTIONS[0]}
-                                        onChange={(e) => handleReasonChange(item._id, e.target.value)}
-                                        disabled={!isEditable}
-                                        className="form-select flex-1"
-                                      >
-                                        {REASON_OPTIONS.map((reason) => (
-                                          <option key={reason} value={reason}>{reason}</option>
-                                        ))}
-                                      </select>
-                                    </div>
-                                  ))}
-                                </div>
-                              </td>
-                            </tr>
-                          )}
-                        </Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-                {reviewItemGroups.length === 0 && (
-                  <div className="text-center py-12 text-gray-400">
-                    <FontAwesomeIcon icon={faBalanceScale} className="w-10 h-10 mb-3" />
-                    <p>No items available for review</p>
-                  </div>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3 mb-6">
-                {[
-                  { label: "Count Entries", value: countStats.total },
-                  { label: "Fully Counted", value: countStats.counted },
-                  { label: "Partial", value: countStats.partial },
-                  { label: "Progress", value: `${progressPct}%` },
-                  { label: "Net Variance", value: countStats.netVariance, isVariance: true },
-                ].map((stat, index) => (
-                  <div key={index} className="bg-white border border-gray-200 rounded-lg p-3 text-center">
-                    <div className={`text-lg font-bold ${
-                      stat.isVariance
-                        ? (stat.raw || stat.value) > 0
-                          ? "text-green-600"
-                          : (stat.raw || stat.value) < 0
-                          ? "text-red-600"
-                          : "text-gray-900"
-                        : "text-gray-900"
-                    }`}>
-                      {stat.isVariance && typeof stat.value === "number" && stat.value > 0 ? "+" : ""}
-                      {stat.value}
-                    </div>
-                    <div className="text-xs text-gray-500 mt-0.5">{stat.label}</div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="mb-6">
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs text-gray-500">Counting Progress</span>
-                  <span className="text-xs font-medium text-gray-700">{countStats.counted} / {countStats.total}</span>
-                </div>
-                <div className="w-full bg-gray-200 rounded-full h-2.5">
-                  <div
-                    className={`h-2.5 rounded-full transition-all duration-500 ${
-                      progressPct === 100 ? "bg-green-500" : progressPct > 50 ? "bg-blue-500" : "bg-orange-400"
-                    }`}
-                    style={{ width: `${progressPct}%` }}
+                <p className="mb-3 text-sm text-gray-600">{plural(shownProducts.length, "product")} shown</p>
+                {shownProducts.length > 0 ? (
+                  <CountTable
+                    products={shownProducts}
+                    locationNotes={locationNotes}
+                    isReview={isReview}
+                    isEditable={isEditable}
+                    onCount={onCount}
+                    onReason={onReason}
                   />
-                </div>
-              </div>
-
-              <div className="content-card mb-4">
-                <div className="flex flex-col md:flex-row gap-3">
-                  <div className="relative flex-1">
-                    <FontAwesomeIcon icon={faSearch} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
-                    <input
-                      type="text"
-                      placeholder="Search products by name or barcode..."
-                      value={searchTerm}
-                      onChange={(e) => setSearchTerm(e.target.value)}
-                      className="form-input pl-12 placeholder:text-gray-400"
-                    />
-                  </div>
-                  <select
-                    value={filterItemStatus}
-                    onChange={(e) => setFilterItemStatus(e.target.value)}
-                    className="form-select w-full md:w-36"
-                  >
-                    <option value="all">All Items</option>
-                    <option value="pending">Pending</option>
-                    <option value="counted">Counted</option>
-                  </select>
-                  <select
-                    value={filterVariance}
-                    onChange={(e) => setFilterVariance(e.target.value)}
-                    className="form-select w-full md:w-44"
-                  >
-                    <option value="all">All Variances</option>
-                    <option value="positive">Surplus (+)</option>
-                    <option value="negative">Shortage (-)</option>
-                    <option value="match">Exact Match</option>
-                    <option value="uncounted">Not Counted</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="content-card overflow-x-auto">
-                <div className="flex items-center justify-between mb-3">
-                  <p className="text-sm text-gray-500">{filteredItemGroups.length} count entr{filteredItemGroups.length === 1 ? "y" : "ies"} shown</p>
-                </div>
-                <table className="w-full min-w-[980px] text-sm">
-                  <thead>
-                    <tr className="border-b-2 border-gray-200 text-left">
-                      <th className="py-2 px-2 font-semibold text-gray-600 w-8">#</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600">Product</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600 hidden md:table-cell">Barcode</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600 text-center">System Qty</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600 text-center w-44 min-w-[11rem]">Counted</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600 text-center">Variance</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600 text-right hidden lg:table-cell">Variance Value</th>
-                      <th className="py-2 px-2 font-semibold text-gray-600 text-center">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredItemGroups.map((group, index) => {
-                      const standardItem = group.standard || group.primary;
-                      const looseItem = group.loose;
-                      const hasPackAndLoose = Boolean(group.standard && group.loose);
-                      const nextGroup = filteredItemGroups[index + 1];
-                      const nextFocusId = nextGroup?.standard?._id || nextGroup?.primary?._id;
-
-                      return (
-                        <tr key={group.key} className={`border-b border-gray-100 transition-colors ${
-                          group.isPartiallyCounted && group.variance !== 0
-                            ? group.variance > 0
-                              ? "bg-green-50/40"
-                              : "bg-red-50/40"
-                            : "hover:bg-gray-50"
-                        }`}>
-                          <td className="py-2 px-2 text-gray-400 text-xs">{index + 1}</td>
-                          <td className="py-2 px-2 align-top">
-                            <div className="flex flex-wrap items-center gap-2 font-medium text-gray-900 text-sm leading-snug">
-                              <span>{group.productName}</span>
-                              {hasPackAndLoose && (
-                                <span className="inline-flex shrink-0 whitespace-nowrap rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-semibold text-orange-700">
-                                  Pack + each
-                                </span>
-                              )}
-                            </div>
-                            {hasPackAndLoose && (
-                              <div className="mt-1 text-xs text-gray-500">
-                                {looseItem.qtyPerPack || standardItem.qtyPerPack || 1} each per pack
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-2 px-2 font-mono text-xs text-gray-500 hidden md:table-cell">{group.barcode || "—"}</td>
-                          <td className="py-2 px-2 text-center font-medium text-gray-700">
-                            {hasPackAndLoose ? (
-                              <div className="mx-auto grid w-28 grid-cols-[3.25rem_1fr] gap-x-2 gap-y-1 text-xs leading-tight">
-                                <span className="text-right text-gray-500">Pack</span>
-                                <span className="text-left font-semibold text-gray-800">{formatStockTakeQuantity(standardItem.systemQty)}</span>
-                                <span className="text-right text-gray-500">Each</span>
-                                <span className="text-left font-semibold text-orange-700">{formatStockTakeQuantity(looseItem.systemQty)}</span>
-                              </div>
-                            ) : (
-                              formatStockTakeQuantity(standardItem.systemQty)
-                            )}
-                          </td>
-                          <td className="py-2 px-2 text-center">
-                            {isEditable ? (
-                              <div className={hasPackAndLoose ? "mx-auto grid w-36 grid-cols-[3.25rem_5rem] items-center gap-x-2 gap-y-2" : "flex justify-center"}>
-                                <label className={hasPackAndLoose ? "contents text-xs text-gray-500" : ""}>
-                                  {hasPackAndLoose && <span className="text-right text-xs text-gray-500">Pack</span>}
-                                  <input
-                                    ref={(element) => {
-                                      if (element) countInputRefs.current[standardItem._id] = element;
-                                    }}
-                                    type="number"
-                                    min="0"
-                                    value={standardItem.countedQty ?? ""}
-                                    onChange={(e) => handleCountChange(standardItem._id, e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Enter") {
-                                        const focusId = hasPackAndLoose ? looseItem._id : nextFocusId;
-                                        if (focusId && countInputRefs.current[focusId]) {
-                                          countInputRefs.current[focusId].focus();
-                                          countInputRefs.current[focusId].select();
-                                        }
-                                      }
-                                    }}
-                                    className="w-20 text-center border border-gray-300 rounded px-2 py-1 text-sm focus:ring-2 focus:ring-blue-400 focus:border-transparent"
-                                    placeholder="0"
-                                  />
-                                </label>
-                                {hasPackAndLoose && (
-                                  <label className="contents text-xs text-gray-500">
-                                    <span className="text-right text-xs text-gray-500">Each</span>
-                                    <input
-                                      ref={(element) => {
-                                        if (element) countInputRefs.current[looseItem._id] = element;
-                                      }}
-                                      type="number"
-                                      min="0"
-                                      value={looseItem.countedQty ?? ""}
-                                      onChange={(e) => handleCountChange(looseItem._id, e.target.value)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === "Enter" && nextFocusId && countInputRefs.current[nextFocusId]) {
-                                          countInputRefs.current[nextFocusId].focus();
-                                          countInputRefs.current[nextFocusId].select();
-                                        }
-                                      }}
-                                      className="w-20 text-center border border-orange-200 rounded px-2 py-1 text-sm focus:ring-2 focus:ring-orange-300 focus:border-transparent"
-                                      placeholder="0"
-                                    />
-                                  </label>
-                                )}
-                              </div>
-                            ) : (
-                              <div className={hasPackAndLoose ? "mx-auto grid w-28 grid-cols-[3.25rem_1fr] gap-x-2 gap-y-1 text-xs font-medium" : "font-medium"}>
-                                {hasPackAndLoose ? (
-                                  <>
-                                    <span className="text-right text-gray-500">Pack</span>
-                                    <span className="text-left text-gray-900">{standardItem.countedQty ?? "—"}</span>
-                                    <span className="text-right text-gray-500">Each</span>
-                                    <span className="text-left text-orange-700">{looseItem.countedQty ?? "—"}</span>
-                                  </>
-                                ) : (
-                                  standardItem.countedQty ?? "—"
-                                )}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-2 px-2 text-center">
-                            {group.isPartiallyCounted ? (
-                              <span className={`font-bold ${
-                                group.variance > 0 ? "text-green-600" : group.variance < 0 ? "text-red-600" : "text-gray-500"
-                              }`}>
-                                {group.variance > 0 ? "+" : ""}
-                                {formatStockTakeQuantity(group.variance)}
-                              </span>
-                            ) : (
-                              <span className="text-gray-300">—</span>
-                            )}
-                          </td>
-                          <td className="py-2 px-2 text-right hidden lg:table-cell">
-                            {group.isPartiallyCounted && group.variance !== 0 ? (
-                              <span className={group.variance > 0 ? "text-green-600" : "text-red-600"}>
-                                {formatCurrency(Math.abs(group.varianceValue || 0))}
-                              </span>
-                            ) : (
-                              <span className="text-gray-300">—</span>
-                            )}
-                          </td>
-                          <td className="py-2 px-2 text-center">
-                            {group.isCounted ? (
-                              <span className="inline-flex w-2 h-2 rounded-full bg-green-500" title="Counted" />
-                            ) : group.isPartiallyCounted ? (
-                              <span className="inline-flex w-2 h-2 rounded-full bg-yellow-400" title="Partially counted" />
-                            ) : (
-                              <span className="inline-flex w-2 h-2 rounded-full bg-gray-300" title="Pending" />
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-                {filteredItemGroups.length === 0 && (
-                  <div className="text-center py-12 text-gray-400">
-                    <FontAwesomeIcon icon={faBalanceScale} className="w-10 h-10 mb-3" />
-                    <p>No items match your filters</p>
+                ) : (
+                  <div className="text-center py-12 text-gray-600">
+                    <FontAwesomeIcon icon={faBalanceScale} className="w-10 h-10 mb-3 text-gray-400" />
+                    <p>{products.length === 0 ? "There are no products on this stock take" : "No products in this group"}</p>
                   </div>
                 )}
               </div>
             </>
           )}
 
-          {showCreateListModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-              <div className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl">
-                <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-                  <div>
-                    <h2 className="text-xl font-semibold text-gray-900">Create Stocktake List</h2>
-                    <p className="mt-1 text-sm text-gray-500">Choose how you want to build this stock take list.</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowCreateListModal(false)}
-                    className="rounded-md p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700"
-                  >
-                    <FontAwesomeIcon icon={faTimes} className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="space-y-4 px-5 py-5">
-                  <div className="rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-700">
-                    Leave every filter on All Products to create a full stock take list.
-                  </div>
-
-                  <div className="grid gap-4">
-                    <div>
-                      <label className="mb-2 block text-sm font-semibold text-gray-700">Vendors</label>
-                      <select
-                        value={listFilters.vendorId}
-                        onChange={(e) => setListFilters((current) => ({ ...current, vendorId: e.target.value }))}
-                        className="form-select"
-                      >
-                        <option value="">All Products</option>
-                        {builderOptions.vendors.map((vendor) => (
-                          <option key={vendor.value} value={vendor.value}>{vendor.label}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="mb-2 block text-sm font-semibold text-gray-700">Categories</label>
-                      <select
-                        value={listFilters.categoryId}
-                        onChange={(e) => setListFilters((current) => ({ ...current, categoryId: e.target.value }))}
-                        className="form-select"
-                      >
-                        <option value="">All Categories</option>
-                        {builderOptions.categories.map((category) => (
-                          <option key={category.value} value={category.value}>{category.label}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="mb-2 block text-sm font-semibold text-gray-700">Shelf Line</label>
-                      <select
-                        value={listFilters.shelfLine}
-                        onChange={(e) => setListFilters((current) => ({ ...current, shelfLine: e.target.value }))}
-                        className="form-select"
-                      >
-                        <option value="">All Shelf Lines</option>
-                        {builderOptions.shelfLines.map((shelfLine) => (
-                          <option key={shelfLine.value} value={shelfLine.value}>{shelfLine.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-col-reverse gap-3 border-t border-gray-200 px-5 py-4 sm:flex-row sm:justify-between">
-                  <button
-                    type="button"
-                    onClick={() => setListFilters(EMPTY_LIST_FILTERS)}
-                    className="btn-action w-full sm:w-auto"
-                  >
-                    Reset
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCreateList}
-                    disabled={actionLoading === "create-list"}
-                    className="btn-action-primary w-full sm:w-auto"
-                  >
-                    {actionLoading === "create-list" ? "Creating..." : "Create List"}
-                  </button>
-                </div>
-              </div>
-            </div>
+          {showCreateList && (
+            <CreateListDialog
+              options={builderOptions}
+              isBusy={actionLoading === "create-list"}
+              onCreate={createList}
+              onClose={() => setShowCreateList(false)}
+            />
           )}
+          {hasItems && <PrintSheet stockTake={stockTake} products={products} withResults={isReview} locationNotes={locationNotes} />}
         </div>
       </div>
     </Layout>

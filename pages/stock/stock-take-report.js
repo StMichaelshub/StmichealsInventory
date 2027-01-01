@@ -4,8 +4,11 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import { useRouter } from "next/router";
 import Layout from "@/components/Layout";
 import { Loader } from "@/components/ui";
+import { differenceText, packsText, quantityText } from "@/components/stock-take/products";
 import useProgress from "@/lib/useProgress";
+import { downloadCsv } from "@/lib/csv";
 import { formatCurrency } from "@/lib/format";
+import { splitPacks } from "@/lib/stockTakeCounts";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faChartBar,
@@ -16,7 +19,6 @@ import {
   faCheckCircle,
   faArrowDown,
   faArrowUp,
-  faMinus,
   faEye,
   faBalanceScale,
 } from "@fortawesome/free-solid-svg-icons";
@@ -29,11 +31,22 @@ const STATUS_COLORS = {
   cancelled: "bg-red-100 text-red-700",
 };
 
+/** A quantity of a product sold in packs as packs and units: 4.5 packs of 24 is "4 packs + 12 units". */
+function amountText(quantity, packSize) {
+  if (!packSize) return quantityText(quantity);
+  const { packs, units } = splitPacks(quantity, packSize);
+  return packsText(packs || !units ? packs : null, units || null);
+}
+
+/** The first or last moment of a day picked in a date box, for the server. */
+const dayEdge = (day, time) => new Date(`${day}T${time}`).toISOString();
+
 export default function StockTakeReport() {
   const router = useRouter();
   const { progress, start, onFetch, onProcess, complete } = useProgress();
 
   const [stockTakes, setStockTakes] = useState([]);
+  const [biggestDifferences, setBiggestDifferences] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -42,16 +55,18 @@ export default function StockTakeReport() {
 
   const fetchData = useCallback(async () => {
     try {
-      setLoading(true);
       start();
       onFetch();
-      const params = new URLSearchParams({ limit: "200" });
+      const params = new URLSearchParams({ limit: "200", report: "1" });
+      if (dateFrom) params.set("from", dayEdge(dateFrom, "00:00:00"));
+      if (dateTo) params.set("to", dayEdge(dateTo, "23:59:59.999"));
       if (statusFilter !== "all") params.set("status", statusFilter);
       const res = await fetch(`/api/stock-take?${params}`);
       const data = await res.json();
       onProcess();
       if (data.success) {
         setStockTakes(data.stockTakes || []);
+        setBiggestDifferences(data.biggestDifferences || []);
       }
     } catch (err) {
       console.error("Failed to load stock take data", err);
@@ -59,21 +74,15 @@ export default function StockTakeReport() {
       complete();
       setLoading(false);
     }
-  }, [statusFilter]);
+  }, [statusFilter, dateFrom, dateTo]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
 
-  // Filter by date range and search term
+  // The dates and status are chosen on the server, the search here
   const filteredData = useMemo(() => {
     return stockTakes.filter((st) => {
-      if (dateFrom && new Date(st.createdAt) < new Date(dateFrom)) return false;
-      if (dateTo) {
-        const endDate = new Date(dateTo);
-        endDate.setHours(23, 59, 59, 999);
-        if (new Date(st.createdAt) > endDate) return false;
-      }
       if (searchTerm) {
         const t = searchTerm.toLowerCase();
         return (
@@ -84,7 +93,7 @@ export default function StockTakeReport() {
       }
       return true;
     });
-  }, [stockTakes, dateFrom, dateTo, searchTerm]);
+  }, [stockTakes, searchTerm]);
 
   // Aggregate stats across all filtered data
   const aggregateStats = useMemo(() => {
@@ -110,53 +119,24 @@ export default function StockTakeReport() {
     };
   }, [filteredData]);
 
-  // Items with largest discrepancies from all stock takes
-  const topDiscrepancies = useMemo(() => {
-    const itemMap = new Map();
-    filteredData
-      .filter((st) => ["completed", "approved"].includes(st.status))
-      .forEach((st) => {
-        (st.items || []).forEach((item) => {
-          if (item.countedQty === null || item.countedQty === undefined) return;
-          const key = item.productId?.toString() || item.productName;
-          const existing = itemMap.get(key);
-          if (!existing || Math.abs(item.variance) > Math.abs(existing.variance)) {
-            itemMap.set(key, { ...item, stockTakeRef: st.reference, stockTakeDate: st.createdAt });
-          }
-        });
-      });
-    return [...itemMap.values()]
-      .sort((a, b) => Math.abs(b.variance) - Math.abs(a.variance))
-      .slice(0, 15);
-  }, [filteredData]);
-
-  const exportCSV = () => {
-    const header = "Reference,Title,Location,Status,Type,Date,Total Items,Counted,Accuracy %,Total Variance,Variance Value,Adjustments Applied\n";
-    const rows = filteredData.map((st) =>
-      [
+  const exportCSV = () =>
+    downloadCsv(`stock-take-report-${new Date().toISOString().slice(0, 10)}.csv`, [
+      ["Reference", "Title", "Location", "Status", "Type", "Date", "Total Items", "Counted", "Accuracy %", "Total Variance", "Variance Value", "Adjustments Applied"],
+      ...filteredData.map((st) => [
         st.reference,
-        `"${st.title}"`,
-        `"${st.locationName}"`,
+        st.title,
+        st.locationName,
         st.status,
         st.type,
-        new Date(st.createdAt).toLocaleDateString(),
+        new Date(st.createdAt).toLocaleDateString("en-GB"),
         st.totalItems,
         st.countedItems,
         st.accuracyRate,
         st.totalVariance,
-        st.totalVarianceValue?.toFixed(2),
+        (st.totalVarianceValue || 0).toFixed(2),
         st.adjustmentApplied ? "Yes" : "No",
-      ].join(",")
-    );
-    const csv = header + rows.join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `stock-take-report-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+      ]),
+    ]);
 
   if (loading) {
     return (
@@ -188,15 +168,15 @@ export default function StockTakeReport() {
 
           {/* Filters */}
           <div className="content-card mb-6">
-            <div className="flex flex-col md:flex-row gap-3">
+            <div className="flex flex-col lg:flex-row gap-3">
               <div className="relative flex-1">
-                <FontAwesomeIcon icon={faSearch} className="absolute gap-2 left-3 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
+                <FontAwesomeIcon icon={faSearch} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
                 <input
                   type="text"
                   placeholder="Search by title, reference, or location..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="form-input pl-10"
+                  className="form-input !pl-12"
                 />
               </div>
               <div className="flex gap-2 items-center">
@@ -220,7 +200,7 @@ export default function StockTakeReport() {
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="form-select w-full md:w-40"
+                className="form-select w-full lg:w-40"
               >
                 <option value="all">All Status</option>
                 <option value="completed">Completed</option>
@@ -243,7 +223,7 @@ export default function StockTakeReport() {
               <div className="text-xs text-gray-500 mt-1">Avg. Accuracy</div>
             </div>
             <div className="content-card !p-4 text-center">
-              <div className={`text-2xl font-bold ${aggregateStats.totalVarianceValue < 0 ? "text-red-600" : aggregateStats.totalVarianceValue > 0 ? "text-green-600" : "text-gray-700"}`}>
+              <div className={`text-xl lg:text-2xl font-bold ${aggregateStats.totalVarianceValue < 0 ? "text-red-600" : aggregateStats.totalVarianceValue > 0 ? "text-green-600" : "text-gray-700"}`}>
                 {formatCurrency(Math.abs(aggregateStats.totalVarianceValue))}
               </div>
               <div className="text-xs text-gray-500 mt-1">
@@ -263,7 +243,7 @@ export default function StockTakeReport() {
                 <FontAwesomeIcon icon={faArrowUp} className="w-4 h-4 text-green-600" />
               </div>
               <div>
-                <div className="text-lg font-bold text-green-600">+{aggregateStats.totalPositiveVariance}</div>
+                <div className="text-lg font-bold text-green-600">+{quantityText(aggregateStats.totalPositiveVariance)}</div>
                 <div className="text-xs text-gray-500">Total Surplus (units)</div>
               </div>
             </div>
@@ -272,7 +252,7 @@ export default function StockTakeReport() {
                 <FontAwesomeIcon icon={faArrowDown} className="w-4 h-4 text-red-600" />
               </div>
               <div>
-                <div className="text-lg font-bold text-red-600">{aggregateStats.totalNegativeVariance}</div>
+                <div className="text-lg font-bold text-red-600">{quantityText(aggregateStats.totalNegativeVariance)}</div>
                 <div className="text-xs text-gray-500">Total Shortage (units)</div>
               </div>
             </div>
@@ -288,7 +268,7 @@ export default function StockTakeReport() {
           </div>
 
           {/* Top Discrepancies */}
-          {topDiscrepancies.length > 0 && (
+          {biggestDifferences.length > 0 && !searchTerm && (
             <div className="content-card mb-6">
               <h2 className="font-semibold theme-section-title mb-3 flex items-center gap-2">
                 <FontAwesomeIcon icon={faExclamationTriangle} className="w-4 h-4 text-orange-500" />
@@ -309,15 +289,15 @@ export default function StockTakeReport() {
                     </tr>
                   </thead>
                   <tbody>
-                    {topDiscrepancies.map((item, i) => (
-                      <tr key={i} className={`border-b border-gray-100 ${item.variance < 0 ? "bg-red-50/30" : item.variance > 0 ? "bg-green-50/30" : ""}`}>
+                    {biggestDifferences.map((item) => (
+                      <tr key={item.productId} className={`border-b border-gray-100 ${item.variance < 0 ? "bg-red-50/30" : item.variance > 0 ? "bg-green-50/30" : ""}`}>
                         <td className="py-2 px-2 font-medium text-gray-900">{item.productName}</td>
                         <td className="py-2 px-2 font-mono text-xs text-gray-500 hidden md:table-cell">{item.barcode || "—"}</td>
-                        <td className="py-2 px-2 text-center text-gray-700">{item.systemQty}</td>
-                        <td className="py-2 px-2 text-center text-gray-700">{item.countedQty}</td>
+                        <td className="py-2 px-2 text-center text-gray-700">{amountText(item.systemQty, item.packSize)}</td>
+                        <td className="py-2 px-2 text-center text-gray-700">{amountText(item.countedQty, item.packSize)}</td>
                         <td className="py-2 px-2 text-center">
                           <span className={`font-bold ${item.variance > 0 ? "text-green-600" : item.variance < 0 ? "text-red-600" : "text-gray-500"}`}>
-                            {item.variance > 0 ? "+" : ""}{item.variance}
+                            {differenceText({ net: item.variance, size: item.packSize, isPack: Boolean(item.packSize) })}
                           </span>
                         </td>
                         <td className="py-2 px-2 text-right hidden lg:table-cell">
@@ -326,7 +306,9 @@ export default function StockTakeReport() {
                           </span>
                         </td>
                         <td className="py-2 px-2 hidden md:table-cell">
-                          <span className="font-mono text-xs theme-accent-text">{item.stockTakeRef}</span>
+                          <button onClick={() => router.push(`/stock/stock-take/${item.stockTakeId}`)} className="font-mono text-xs theme-accent-text hover:underline">
+                            {item.stockTakeRef}
+                          </button>
                         </td>
                         <td className="py-2 px-2 hidden md:table-cell text-xs text-gray-500">
                           {new Date(item.stockTakeDate).toLocaleDateString()}
@@ -383,7 +365,7 @@ export default function StockTakeReport() {
                       </td>
                       <td className="py-2 px-2 text-center">
                         <span className={`font-bold ${st.totalVariance > 0 ? "text-green-600" : st.totalVariance < 0 ? "text-red-600" : "text-gray-500"}`}>
-                          {st.totalVariance > 0 ? "+" : ""}{st.totalVariance || 0}
+                          {st.totalVariance > 0 ? "+" : ""}{quantityText(st.totalVariance)}
                         </span>
                       </td>
                       <td className="py-2 px-2 text-right hidden lg:table-cell">

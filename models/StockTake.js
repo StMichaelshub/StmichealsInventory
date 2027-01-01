@@ -22,6 +22,8 @@ const StockTakeItemSchema = new Schema({
   countedBy: { type: String, default: "" },
   countType: { type: String, enum: ["standard", "loose-units"], default: "standard" },
   qtyPerPack: { type: Number, default: 0 },
+  // Set to 0 by Zero All or Zero Uncounted, not counted: applying it leaves the product at exactly 0
+  zeroed: { type: Boolean, default: false },
 });
 
 const StockTakeSchema = new Schema(
@@ -50,7 +52,7 @@ const StockTakeSchema = new Schema(
     category: { type: String, default: "" },
     items: [StockTakeItemSchema],
 
-    // Summary stats (computed on finalize)
+    // Totals, by product (lib/stockTakeCounts.js)
     totalItems: { type: Number, default: 0 },
     countedItems: { type: Number, default: 0 },
     totalSystemQty: { type: Number, default: 0 },
@@ -69,6 +71,31 @@ const StockTakeSchema = new Schema(
     approvedAt: { type: Date, default: null },
     adjustmentApplied: { type: Boolean, default: false },
     adjustedAt: { type: Date, default: null },
+    // What applying this count changed each product's stock by, so a later correction only moves the rest
+    appliedAdjustments: [
+      {
+        _id: false,
+        productId: { type: Schema.Types.ObjectId, ref: "Product" },
+        quantity: Number,
+        value: Number,
+      },
+    ],
+
+    // Sent to the manager from a phone. Sent part-way, the counted products become a stock take of
+    // their own (sentFrom on it) and the rest stay on this one (listed in sentParts)
+    sentFrom: { type: Schema.Types.ObjectId, ref: "StockTake", default: null, index: true },
+    sentBy: { type: String, default: "" },
+    sentAt: { type: Date, default: null },
+    sentParts: [
+      {
+        _id: false,
+        stockTake: { type: Schema.Types.ObjectId, ref: "StockTake" },
+        reference: String,
+        products: Number,
+        by: String,
+        at: Date,
+      },
+    ],
   },
   { timestamps: true }
 );

@@ -2,12 +2,63 @@
 import { mongooseConnect } from "@/lib/mongodb";
 import StockTake from "@/models/StockTake";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
+import { generateStockTakeRef, groupByProduct, productBaseName, productCount, tidyQuantity } from "@/lib/stockTakeCounts";
 
-function generateRef() {
-  const d = new Date();
-  const pad = (n) => String(n).padStart(2, "0");
-  const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
-  return `ST-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${rand}`;
+/** Most products listed under "Highest Variance Items" on the report. */
+const REPORT_ITEMS = 15;
+
+/**
+ * The products that finished stock takes found furthest from the system, by value: the biggest
+ * difference of each product. Only lines that can hold a difference are read.
+ */
+async function findBiggestDifferences(filter) {
+  const finished = ["completed", "approved"].filter((status) => !filter.status || filter.status === status);
+  const stockTakes = await StockTake.aggregate([
+    { $match: { ...filter, status: { $in: finished } } },
+    { $sort: { createdAt: -1 } },
+    { $limit: 200 },
+    {
+      $project: {
+        reference: 1,
+        createdAt: 1,
+        items: {
+          $filter: {
+            input: "$items",
+            as: "item",
+            cond: { $or: [{ $ne: ["$$item.variance", 0] }, { $gt: ["$$item.qtyPerPack", 1] }] },
+          },
+        },
+      },
+    },
+  ]);
+
+  const worst = new Map();
+  for (const stockTake of stockTakes) {
+    for (const group of groupByProduct(stockTake.items)) {
+      const { net, value, size, hasVariance } = productCount(group);
+      if (!hasVariance) continue;
+      const line = group.main || group.units;
+      const known = worst.get(group.productId);
+      if (known && Math.abs(known.value) >= Math.abs(value)) continue;
+      const system = Number(group.main?.systemQty) || 0;
+      worst.set(group.productId, {
+        productId: group.productId,
+        productName: productBaseName(line.productName),
+        barcode: line.barcode || "",
+        packSize: group.main && group.units ? size : 0,
+        systemQty: tidyQuantity(system),
+        countedQty: tidyQuantity(system + net),
+        variance: net,
+        varianceValue: value,
+        stockTakeId: stockTake._id,
+        stockTakeRef: stockTake.reference,
+        stockTakeDate: stockTake.createdAt,
+      });
+    }
+  }
+  return [...worst.values()]
+    .sort((a, b) => Math.abs(b.varianceValue) - Math.abs(a.varianceValue) || Math.abs(b.variance) - Math.abs(a.variance))
+    .slice(0, REPORT_ITEMS);
 }
 
 function buildStockTakeTitle(locationName) {
@@ -32,23 +83,32 @@ export default async function handler(req, res) {
   /* ========== GET — List stock takes ========== */
   if (req.method === "GET") {
     try {
-      const { status, location, limit = 50, page = 1 } = req.query;
+      const { status, location, from, to, limit = 50, page = 1, report } = req.query;
       const filter = {};
       if (status) filter.status = status;
       if (location) filter.locationName = location;
+      const start = from && new Date(from);
+      const end = to && new Date(to);
+      if ((start && !Number.isNaN(start.getTime())) || (end && !Number.isNaN(end.getTime()))) {
+        filter.createdAt = {
+          ...(start && !Number.isNaN(start.getTime()) ? { $gte: start } : {}),
+          ...(end && !Number.isNaN(end.getTime()) ? { $lte: end } : {}),
+        };
+      }
 
       const skip = (Number(page) - 1) * Number(limit);
-      const [stockTakes, total] = await Promise.all([
+      const [stockTakes, total, biggestDifferences] = await Promise.all([
         StockTake.find(filter)
           .sort({ createdAt: -1 })
           .skip(skip)
           .limit(Number(limit))
-          .select("-items")
+          .select("-items -appliedAdjustments")
           .lean(),
         StockTake.countDocuments(filter),
+        report ? findBiggestDifferences(filter) : undefined,
       ]);
 
-      return res.status(200).json({ success: true, stockTakes, total });
+      return res.status(200).json({ success: true, stockTakes, total, biggestDifferences });
     } catch (err) {
       console.error("Stock take GET error:", err);
       return res.status(500).json({ success: false, message: err.message });
@@ -67,7 +127,7 @@ export default async function handler(req, res) {
       const title = buildStockTakeTitle(locationName);
 
       const stockTake = await StockTake.create({
-        reference: generateRef(),
+        reference: generateStockTakeRef(),
         title,
         description: "",
         locationId: locationId || null,

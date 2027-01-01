@@ -17,6 +17,10 @@ import {
   setupOfflinePosQueueSync,
 } from "@/lib/offlinePosQueue";
 
+/** Pages that open without signing in to the app. The phone counter has a sign-in of its own. */
+const isOutsideApp = (path) =>
+  path.includes("/login") || path.includes("/register") || path.startsWith("/stock-take-mobile/");
+
 function installGlobalApiFetchWrapper() {
   if (typeof window === "undefined") return;
   if (window.__inventoryFetchWrapped) return;
@@ -84,8 +88,7 @@ function installGlobalApiFetchWrapper() {
     // Handle 401 from any fetch call (not just apiClient/axios)
     if (isApiRequest && response.status === 401) {
       // Avoid redirect loops if already on `login` or `register`
-      const path = window.location.pathname;
-      if (!path.includes("/login") && !path.includes("/register")) {
+      if (!isOutsideApp(window.location.pathname)) {
         localStorage.removeItem("auth_token");
         localStorage.removeItem("user");
         window.location.href = "/login";
@@ -117,8 +120,7 @@ function installAxiosAuthInterceptor() {
       if (error?.response?.status === 401) {
         localStorage.removeItem("auth_token");
         localStorage.removeItem("user");
-        const path = window.location.pathname;
-        if (!path.includes("/login") && !path.includes("/register")) {
+        if (!isOutsideApp(window.location.pathname)) {
           window.location.href = "/login";
         }
       }
@@ -134,7 +136,7 @@ export default function App({
   pageProps,
 }) {
   const router = useRouter();
-  const showLayout = !router.pathname.includes('/login') && !router.pathname.includes('/register');
+  const showLayout = !isOutsideApp(router.pathname);
 
   installGlobalApiFetchWrapper();
   installAxiosAuthInterceptor();
@@ -177,7 +179,7 @@ export default function App({
 
   // Make all overflowing tables / containers draggable to scroll horizontally
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !showLayout) return;
 
     function initDragScroll() {
       const containers = document.querySelectorAll(".overflow-x-auto, .table-wrapper, .data-table-container");
@@ -224,7 +226,7 @@ export default function App({
     observer.observe(document.body, { childList: true, subtree: true });
 
     return () => observer.disconnect();
-  }, []);
+  }, [showLayout]);
   
   return (
     <DialogProvider>
