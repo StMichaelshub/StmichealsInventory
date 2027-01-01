@@ -7,12 +7,17 @@ import { apiClient } from "@/lib/api-client";
 import { showAlertDialog } from "@/lib/dialogs";
 import { useAuth } from "@/lib/useAuth";
 import { formatVendorMovementLabel } from "@/lib/vendorDisplay";
+import { fetchAllProducts } from "@/lib/fetchAllProducts";
+import { isProductAt } from "@/lib/locationScope";
+import { stockRulesOf } from "@/lib/locationStock";
 
 export default function StockMovementAdd() {
   const router = useRouter();
   const { isAdmin } = useAuth();
   
   const [locations, setLocations] = useState([]);
+  const [separateStock, setSeparateStock] = useState(false); // each location has its own stock
+  const [listThere, setListThere] = useState(true);
   const [staffList, setStaffList] = useState([]);
   const [reasons] = useState(["Restock", "Transfer", "Return", "Adjustment", "Operational Loss"]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -50,6 +55,7 @@ export default function StockMovementAdd() {
             name: loc.name || loc,
           }));
           setLocations(locs);
+          setSeparateStock(stockRulesOf(data.store).separate);
         }
       })
       .catch(err => console.error("Error fetching locations:", err));
@@ -77,6 +83,7 @@ export default function StockMovementAdd() {
         setPoRef({ id: poId, orderRef: order.orderRef, vendorName: order.vendorName });
         setFromLocation("vendor");
         setReason("Restock");
+        if (order.locationId) setToLocation(String(order.locationId));
 
         // Match PO products to actual products — use productId first, fallback to name search
         const matched = [];
@@ -181,12 +188,27 @@ export default function StockMovementAdd() {
     }
   }, [isOperationalLoss]);
 
+  // With separate stock the two places decide the reason: goods between our own locations are a transfer
+  useEffect(() => {
+    if (!separateStock || !fromLocation) return;
+    const betweenOurs = fromLocation !== "vendor" && toLocation && toLocation !== "vendor" && fromLocation !== toLocation;
+    setReason((current) => {
+      if (fromLocation === "vendor" && ["", "Transfer"].includes(current)) return "Restock";
+      if (betweenOurs && ["", "Restock", "Return"].includes(current)) return "Transfer";
+      return current;
+    });
+  }, [separateStock, fromLocation, toLocation]);
+
+  // Only a return goes to a vendor
+  useEffect(() => {
+    if (reason !== "Return") setToLocation((current) => (current === "vendor" ? "" : current));
+  }, [reason]);
+
   // Load all stock-managed parent/main products once on mount for instant client-side search
   useEffect(() => {
     setLoadingProducts(true);
-    apiClient.get("/api/products?stockManaged=true&limit=500")
-      .then((res) => {
-        const list = res.data?.data || (Array.isArray(res.data) ? res.data : []);
+    fetchAllProducts({ stockManaged: true })
+      .then((list) => {
         // Only keep parent products and main products (no child units)
         const parentAndMain = list.filter((p) => !p.isChildProduct || p.packType === "pack");
         setAllProducts(parentAndMain);
@@ -278,6 +300,21 @@ export default function StockMovementAdd() {
     }
   };
 
+  const nameOf = (locationId) => locations.find((location) => location._id === locationId)?.name || "";
+  // Stock is shown for the place it leaves, or the place it arrives at
+  const stockLocation = nameOf(fromLocation) ? fromLocation : toLocation;
+  const stockAtLocation = (product, locationId) => Number(product.places?.[locationId]?.stock) || 0;
+  const stockText = (product) =>
+    separateStock && nameOf(stockLocation)
+      ? `${stockAtLocation(product, stockLocation).toLocaleString()} units at ${nameOf(stockLocation)}`
+      : `${(product.quantity || 0).toLocaleString()} units`;
+  const sendsTooMany = (product) => separateStock && Boolean(nameOf(fromLocation)) && product.quantity > stockAtLocation(product, fromLocation);
+
+  // Goods arriving somewhere that doesn't sell them yet
+  const arrivesAt = ["Restock", "Transfer"].includes(reason) ? locations.find((location) => location._id === toLocation) : null;
+  const notListedThere = arrivesAt ? addedProducts.filter((product) => !isProductAt(product, arrivesAt)) : [];
+  const listAtDestination = listThere && notListedThere.length > 0;
+
   // One id per filled-in form; the server saves a movement with the same id only once.
   const newSubmissionId = () => `sm-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const submissionIdRef = useRef(null);
@@ -312,6 +349,7 @@ export default function StockMovementAdd() {
           toLocationId: toLocation,
           staffId: staff || null,
           notes: movementNotes,
+          listAtDestination,
           products: addedProducts.map((product) => ({
             id: product._id,
             quantity: product.quantity,
@@ -337,6 +375,7 @@ export default function StockMovementAdd() {
           vendorName: fromLocation === "vendor" ? poRef?.vendorName || "" : "",
           reason,
           notes: movementNotes,
+          listAtDestination,
           status: "Received",
           totalCostPrice,
           barcode: transRef,
@@ -461,7 +500,7 @@ export default function StockMovementAdd() {
                   label="To Location"
                   value={toLocation}
                   onChange={setToLocation}
-                  options={locations}
+                  options={reason === "Return" ? [{ _id: "vendor", name: formatVendorMovementLabel() }, ...locations] : locations}
                   required
                 />
               ) : (
@@ -538,7 +577,7 @@ export default function StockMovementAdd() {
                           <span className="font-medium text-gray-900">{product.name}</span>
                           <span className="text-sm text-gray-600">{(product.salePriceIncTax || 0).toLocaleString()}</span>
                         </div>
-                        <div className="text-xs text-gray-500 mt-1">Stock: {product.quantity || 0} units</div>
+                        <div className="text-xs text-gray-500 mt-1">Stock: {stockText(product)}</div>
                       </li>
                     ))}
                   </ul>
@@ -553,7 +592,7 @@ export default function StockMovementAdd() {
                       <p className="text-sm text-gray-600 font-semibold">Selected Product:</p>
                       <p className="text-lg font-bold text-gray-900">{selectedProduct.name}</p>
                       <p className="text-sm text-gray-600 mt-1">
-                        Available Stock: <span className="font-semibold text-gray-900">{selectedProduct.quantity || 0} units</span>
+                        Available Stock: <span className="font-semibold text-gray-900">{stockText(selectedProduct)}</span>
                       </p>
                       <p className="text-sm text-gray-600">
                         Cost Price: <span className="font-semibold text-cyan-700">{(selectedProduct.costPrice || 0).toLocaleString()}</span>
@@ -580,7 +619,7 @@ export default function StockMovementAdd() {
                       onClick={() => setQuantityInput((q) => Math.max(q - 1, 1))}
                       className="bg-gray-100 hover:bg-gray-200 text-lg w-10 h-10 flex items-center justify-center transition"
                     >
-                      
+                      −
                     </button>
                     <input
                       type="number"
@@ -656,6 +695,11 @@ export default function StockMovementAdd() {
                         <p className="text-xs md:text-sm text-gray-600">Cost: {(product.costPrice || 0).toLocaleString()} | Sell: {(product.salePriceIncTax || 0).toLocaleString()}</p>
                         {product.expiryDate && (
                           <p className="text-xs md:text-sm text-amber-600 font-medium">Expires: {new Date(product.expiryDate).toLocaleDateString()}</p>
+                        )}
+                        {sendsTooMany(product) && (
+                          <p className="text-xs md:text-sm text-amber-700 font-medium">
+                            {nameOf(fromLocation)} has {stockAtLocation(product, fromLocation).toLocaleString()} in the system. Check the quantity.
+                          </p>
                         )}
                       </div>
                       <div className="flex items-center gap-4">
@@ -742,6 +786,16 @@ export default function StockMovementAdd() {
                   </div>
                 </div>
               </div>
+            )}
+
+            {notListedThere.length > 0 && (
+              <label className="mb-6 flex items-start gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-800 cursor-pointer">
+                <input type="checkbox" className="mt-0.5 h-4 w-4" checked={listThere} onChange={(e) => setListThere(e.target.checked)} />
+                <span>
+                  Also put {notListedThere.length === 1 ? notListedThere[0].name : `${notListedThere.length} of these products`} on the {arrivesAt.name} product list,
+                  so the {arrivesAt.name} till can sell {notListedThere.length === 1 ? "it" : "them"}.
+                </span>
+              </label>
             )}
 
             {/* Action Buttons */}

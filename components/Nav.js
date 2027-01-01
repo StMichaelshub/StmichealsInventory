@@ -432,6 +432,7 @@ export default function Sidebar() {
                 </div>
                 {renderSubMenu([
                   { href: "/stock/management", label: "Stock Management" },
+                  { href: "/stock/by-location", label: "Stock by Location" },
                   { href: "/stock/movement", label: "Stock Movement" },
                   { href: "/stock/stock-history-levels", label: "Stock History / Levels" },
                   { href: "/stock/stock-take", label: "Stock Take" },
@@ -440,6 +441,7 @@ export default function Sidebar() {
                 ].filter(item => {
                   const permMap = {
                     "/stock/management": "stock.management",
+                    "/stock/by-location": "stock.management",
                     "/stock/movement": "stock.movement",
                     "/stock/stock-history-levels": "stock.management",
                     "/stock/stock-take": "stock.stock-take",
@@ -979,6 +981,13 @@ export default function Sidebar() {
                   <li onClick={closeMenu}>
                     <Link href="/stock/management" className={`block px-8 py-3 text-sm transition-all ${pathname === "/stock/management" ? "bg-blue-50 text-blue-700 font-semibold border-l-4 border-blue-600" : "text-gray-700 hover:bg-blue-50 hover:text-blue-600 border-l-4 border-transparent"}`}>
                       Stock Management
+                    </Link>
+                  </li>
+                  )}
+                  {canAccess("stock.management") && (
+                  <li onClick={closeMenu}>
+                    <Link href="/stock/by-location" className={`block px-8 py-3 text-sm transition-all ${pathname === "/stock/by-location" ? "bg-blue-50 text-blue-700 font-semibold border-l-4 border-blue-600" : "text-gray-700 hover:bg-blue-50 hover:text-blue-600 border-l-4 border-transparent"}`}>
+                      Stock by Location
                     </Link>
                   </li>
                   )}

@@ -1,5 +1,6 @@
 import { mongooseConnect } from "@/lib/mongodb";
 import Store from "@/models/Store";
+import Product from "@/models/Product";
 import User from "@/models/User";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
@@ -319,6 +320,17 @@ async function handlePost(req, res) {
         tenders: Array.isArray(loc.tenders) ? loc.tenders : existingLocation?.tenders || [],
         categories: Array.isArray(loc.categories) ? loc.categories : existingLocation?.categories || [],
       });
+    }
+
+    // A location that is still holding stock can't be taken away: nobody could count or move it any more
+    if (store?.separateStock?.since && Array.isArray(locations) && locations.length > 0) {
+      const staying = new Set(preparedLocations.map((loc) => String(loc._id || "")));
+      for (const gone of (store.locations || []).filter((loc) => !staying.has(String(loc._id)))) {
+        const isMain = String(gone._id) === String(store.separateStock.mainLocationId);
+        if (isMain || (await Product.exists({ [`stockByLocation.${gone._id}`]: { $exists: true, $ne: 0 } }))) {
+          return res.status(400).json({ success: false, message: `${gone.name} still has stock. Transfer it to another location, or count it to 0, before removing the location.` });
+        }
+      }
     }
 
     const normalizedReceiptSettings = receiptSettings && typeof receiptSettings === "object"

@@ -11,6 +11,7 @@ import { getAppliedTenderEntries } from "@/lib/tenderMath";
 import { createMailTransport, getMailEnvValue, getMailFromAddress } from "@/lib/mail";
 import { aggregateProductSales } from "@/lib/product-sales-report";
 import { buildLocationCache, resolveLocationName } from "@/lib/serverLocationHelper";
+import { loadStockRules, locationIdOf, priceAt, stockAt } from "@/lib/locationStock";
 
 function isDerivedChildProduct(product) {
   return product?.isChildProduct && product?.packType !== "pack";
@@ -447,7 +448,22 @@ export default async function handler(req, res) {
 
     const stockByProduct = new Map();
 
-    stockMovements.forEach((movement) => {
+    // With separate stock, what each location has is on the product. Until then it is worked out from
+    // the records of what each received, sent on and sold.
+    const stockRules = await loadStockRules(Store);
+    if (stockRules.separate) {
+      allProducts.forEach((product) => {
+        if (isDerivedChildProduct(product)) return;
+        stockRules.locations.forEach((location) => {
+          const quantity = stockAt(product, stockRules, location._id);
+          const assigned = getAssignedLocationNames(product, locationsMap, activeLocationNameByKey).some((name) => normalizeLocationValue(name) === normalizeLocationValue(location.name));
+          if (!assigned && Math.abs(quantity) < 0.0001) return;
+          ensureProductLocationMap(stockByProduct, getProductId(product)).set(normalizeLocationValue(location.name), { locationName: location.name, quantity });
+        });
+      });
+    }
+
+    (stockRules.separate ? [] : stockMovements).forEach((movement) => {
       const fromLocationName = getMovementLocationLabel(movement.fromLocationId, locationsMap);
       const toLocationName = getMovementLocationLabel(movement.toLocationId, locationsMap);
 
@@ -469,7 +485,7 @@ export default async function handler(req, res) {
       });
     });
 
-    stockTransactions.forEach((transaction) => {
+    (stockRules.separate ? [] : stockTransactions).forEach((transaction) => {
       if (transaction.subStatus === "void") return;
 
       const locationName = getMovementLocationLabel(transaction.location, locationsMap) || "online";
@@ -493,7 +509,6 @@ export default async function handler(req, res) {
       }
 
       const costPrice = product.costPrice || 0;
-      const salePrice = product.salePriceIncTax || 0;
       const minStock = product.minStock || 0;
       const productName = product.name || product.title || "Unnamed product";
       const productId = getProductId(product);
@@ -560,7 +575,7 @@ export default async function handler(req, res) {
 
         stockSummary.totalUnits += quantity;
         stockSummary.totalCostValue += quantity * costPrice;
-        stockSummary.totalSaleValue += quantity * salePrice;
+        stockSummary.totalSaleValue += quantity * priceAt(product, stockRules, locationIdOf(stockRules, locName));
         stockSummary.productCount += 1;
 
         if (quantity === 0) {

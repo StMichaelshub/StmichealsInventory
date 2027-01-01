@@ -4,7 +4,9 @@ import PurchaseOrder from "@/models/PurchaseOrder";
 import "@/models/Vendor"; // so populate("vendor") works when this route runs on its own (Vercel)
 import StockMovement from "@/models/StockMovement";
 import Product from "@/models/Product";
-import { deriveChildQty } from "@/lib/syncPackQty";
+import { deriveChildQty, stockPlaceOf } from "@/lib/syncPackQty";
+import { stockChange } from "@/lib/locationStock";
+import { listProductsAt } from "@/lib/locationProducts";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
 import { isValidObjectId } from "mongoose";
 import { postPurchaseOrderPayment } from "@/lib/accounting";
@@ -104,7 +106,7 @@ export default async function handler(req, res) {
           return res.status(400).json({ error: "Order already received" });
         }
 
-        const { toLocationId, staffId, notes, products: receivedProducts } = req.body;
+        const { toLocationId, staffId, notes, products: receivedProducts, listAtDestination } = req.body;
         const requestedProducts = normalizeMovementProducts(receivedProducts);
         const sourceProducts =
           requestedProducts.length > 0
@@ -188,6 +190,7 @@ export default async function handler(req, res) {
           .join("\n");
 
         // Use a transaction to ensure movement + stock update are atomic
+        const { rules, locationId } = await stockPlaceOf(toLocationId, order.locationId, order.location);
         const session = await mongoose.startSession();
         let stockMovement = null;
 
@@ -213,7 +216,7 @@ export default async function handler(req, res) {
                   transRef: generateTransRef(),
                   fromLocationId: null,
                   vendorName: order.vendorName || "",
-                  toLocationId: toLocationId || null,
+                  toLocationId: toLocationId || (rules.separate ? locationId : null),
                   staffId: staffId || req.user?.id || order.staff || null,
                   reason: "Restock",
                   status: "Received",
@@ -232,7 +235,7 @@ export default async function handler(req, res) {
             const bulkOps = movementProducts.map((item) => ({
               updateOne: {
                 filter: { _id: item.productId },
-                update: { $inc: { quantity: item.quantity } },
+                update: { $inc: stockChange(rules, locationId, item.quantity) },
               },
             }));
 
@@ -277,6 +280,9 @@ export default async function handler(req, res) {
             console.warn(`⚠️ deriveChildQty failed for ${item.productId}:`, deriveErr.message);
           }
         }
+
+        // Goods that came to a location for the first time go on its product list, so its till can sell them
+        if (listAtDestination) await listProductsAt(movementProducts.map((item) => item.productId), rules, locationId);
 
         return res.status(200).json({
           success: true,

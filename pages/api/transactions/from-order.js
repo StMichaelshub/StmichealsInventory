@@ -104,6 +104,7 @@ export default async function handler(req, res) {
       staff: actorStaffId,
       staffName: actorStaffName,
       location: order.locationName || "online",
+      locationId: order.locationId || null,
       device: "WEB",
       tableName: "OrderCheckout",
       discount: 0,

@@ -1,8 +1,9 @@
 import axios from "axios";
 import { useRouter } from "next/router";
-import { pickScopeLocation } from "@/lib/locationScope";
+import { isProductAt, pickScopeLocation } from "@/lib/locationScope";
+import { isUnitOfPack, stockRulesOf } from "@/lib/locationStock";
 import AIPriceSuggestion from "@/components/ai/AIPriceSuggestion";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faTrash, faBarcode } from "@fortawesome/free-solid-svg-icons";
 import Loader from "./Loader";
@@ -71,9 +72,11 @@ export default function ProductForm(props) {
   const [salePriceIncTax, setSalePriceIncTax] = useState(
     props.salePriceIncTax ?? ""
   );
+  const [hotelPrice, setHotelPrice] = useState(props.hotelPrice || "");
   const [margin, setMargin] = useState(props.margin ?? "");
   const [barcode, setBarcode] = useState(props.barcode || "");
   const [quantity, setQuantity] = useState(props.quantity ?? "");
+  const [stockEdits, setStockEdits] = useState({}); // what was typed for each location, by location id
   const [category, setCategory] = useState(props.category || "Top Level");
   const [productType, setProductType] = useState(props.productType || STANDARD_PRODUCT_TYPE);
   const [roomStatus, setRoomStatus] = useState(props.roomStatus || "available");
@@ -87,9 +90,11 @@ export default function ProductForm(props) {
   const [packType, setPackType] = useState(props.packType || "unit");
   const [qtyPerPack, setQtyPerPack] = useState(props.qtyPerPack ?? 1);
   const [childSalePrice, setChildSalePrice] = useState(props.childSalePrice ?? "");
+  const [childHotelPrice, setChildHotelPrice] = useState(props.childHotelPrice || "");
   const [selectedLocations, setSelectedLocations] = useState(props.locations || []);
   const [allLocations, setAllLocations] = useState([]);
   const [storeLocations, setStoreLocations] = useState([]);
+  const [store, setStore] = useState(null);
 
   const [isPromotion, setIsPromotion] = useState(props.isPromotion || false);
   const [promoPrice, setPromoPrice] = useState(props.promoPrice ?? "");
@@ -125,9 +130,11 @@ export default function ProductForm(props) {
     setCostPrice(props.costPrice ?? "");
     setTaxRate(props.taxRate != null ? String(props.taxRate) : "4.5");
     setSalePriceIncTax(props.salePriceIncTax ?? "");
+    setHotelPrice(props.hotelPrice || "");
     setMargin(props.margin ?? "");
     setBarcode(props.barcode || "");
     setQuantity(props.quantity ?? "");
+    setStockEdits({});
     setCategory(props.category || "Top Level");
     setProductType(props.productType || STANDARD_PRODUCT_TYPE);
     setRoomStatus(props.roomStatus || "available");
@@ -138,6 +145,7 @@ export default function ProductForm(props) {
     setPackType(props.packType || "unit");
     setQtyPerPack(props.qtyPerPack ?? 1);
     setChildSalePrice(props.childSalePrice ?? "");
+    setChildHotelPrice(props.childHotelPrice || "");
     setSelectedLocations(props.locations || []);
     setIsPromotion(props.isPromotion || false);
     setPromoPrice(props.promoPrice ?? "");
@@ -191,6 +199,7 @@ export default function ProductForm(props) {
         if (store?.locations && Array.isArray(store.locations)) {
           setAllLocations(store.locations.map((loc) => loc.name || loc));
           setStoreLocations(store.locations);
+          setStore(store);
         }
       })
       .catch(() => {});
@@ -257,6 +266,39 @@ export default function ProductForm(props) {
   })();
   const promoWarning = Number(promoPrice) > Number(salePriceIncTax);
   const isRoomProduct = productType === ROOM_PRODUCT_TYPE;
+  // A single sold out of a pack: the pack has its stock, and sets its price
+  const isSingle = isUnitOfPack(props);
+  const hotel = pickScopeLocation(storeLocations, "hotel");
+  const soldAt = (location) => isProductAt({ locations: selectedLocations }, location);
+  // Sold only at the Hotel, its sale price is the Hotel's price
+  const showHotelPrice =
+    Boolean(hotel) && !isRoomProduct && (hotelPrice !== "" || (soldAt(hotel) && storeLocations.some((location) => location !== hotel && soldAt(location))));
+  const hotelPriceNote = (price) => (Number(price) > 0 ? "" : "Empty: the same as the sale price.");
+
+  // Once each location has its own stock: the locations to show stock for
+  const stockRules = useMemo(() => stockRulesOf(store), [store]);
+  const stockNow = (location) => Number(props.places?.[location._id]?.stock) || 0;
+  const sellingPlaces = stockRules.locations.filter((location) => (location.isActive && soldAt(location)) || stockNow(location) !== 0);
+  const stockPlaces = sellingPlaces.length ? sellingPlaces : stockRules.locations.filter((location) => location._id === stockRules.mainId);
+
+  /** The stock part of what is saved. */
+  const stockToSave = () => {
+    if (isRoomProduct) return props._id ? {} : { quantity: 0 };
+    if (isSingle) return {};
+    if (stockRules.separate) {
+      const typed = stockPlaces.filter((location) => stockEdits[location._id] !== undefined && stockEdits[location._id] !== "");
+      if (!props._id) return { startingStock: typed.map((location) => ({ locationId: location._id, quantity: Number(stockEdits[location._id]) })) };
+      const changes = typed
+        .map((location) => ({ locationId: location._id, from: stockNow(location), to: Number(stockEdits[location._id]) }))
+        .filter((change) => change.from !== change.to);
+      return changes.length ? { stockAdjustments: changes } : {};
+    }
+    if (!props._id) return { quantity: quantity === "" ? undefined : Number(quantity) };
+    return quantity !== "" && Number(quantity) !== Number(props.quantity ?? 0)
+      ? { stockAdjustment: { from: Number(props.quantity ?? 0), to: Number(quantity) } }
+      : {};
+  };
+
   const currentRoomBooking = props.currentBooking || null;
   const hasCurrentRoomBooking = Boolean(
     currentRoomBooking &&
@@ -299,6 +341,7 @@ export default function ProductForm(props) {
       costPrice,
       taxRate,
       salePriceIncTax,
+      hotelPrice,
       margin,
       barcode,
       category,
@@ -310,11 +353,7 @@ export default function ProductForm(props) {
       // New products start with the quantity entered. For an existing product the
       // stock is only touched when an admin changed the figure, and then as a +/-
       // change from what the form showed, so sales made meanwhile are kept.
-      ...(props._id
-        ? (!isRoomProduct && quantity !== "" && Number(quantity) !== Number(props.quantity ?? 0)
-            ? { stockAdjustment: { from: Number(props.quantity ?? 0), to: Number(quantity) } }
-            : {})
-        : { quantity: isRoomProduct ? 0 : (quantity === "" ? undefined : Number(quantity)) }),
+      ...stockToSave(),
       expiryDate,
       isPromotion,
       promoPrice: isPromotion ? promoPrice : "",
@@ -326,6 +365,7 @@ export default function ProductForm(props) {
       packType: isRoomProduct ? "unit" : packType,
       qtyPerPack: isRoomProduct ? 1 : (packType === "pack" ? Number(qtyPerPack) || 1 : 1),
       childSalePrice: isRoomProduct ? undefined : (packType === "pack" ? Number(childSalePrice) || 0 : undefined),
+      childHotelPrice: packType === "pack" ? childHotelPrice : "",
     };
 
     try {
@@ -766,6 +806,22 @@ export default function ProductForm(props) {
             setMargin(calculateMarginPercent(Number(costPrice) || 0, price, Number(taxRate) || 0, applyTax).toFixed(2));
           }}
         />
+        {showHotelPrice && (
+          <InputField
+            label="Hotel Price (₦, inc. tax)"
+            name="hotelPrice"
+            type="number"
+            value={hotelPrice}
+            setValue={setHotelPrice}
+            hint={
+              isSingle
+                ? "Saving the pack sets this again. To keep a price of its own, set the single's Hotel price on the pack."
+                : Number(hotelPrice) > 0
+                  ? `The Hotel till and the hotel website charge this. Margin: ${calculateMarginPercent(Number(costPrice) || 0, Number(hotelPrice), taxRate, applyTax).toFixed(2)}%.`
+                  : `${hotelPriceNote(hotelPrice)} Enter a price only if the Hotel charges a different one.`
+            }
+          />
+        )}
         <InputField
           label="Expiry Date (optional)"
           type="date"
@@ -793,7 +849,17 @@ export default function ProductForm(props) {
                 value={minStock}
                 setValue={setMinStock}
               />
-              {isAdmin && (
+              {isAdmin && !isSingle && stockRules.separate && stockPlaces.map((location) => (
+                <InputField
+                  key={location._id}
+                  label={`Qty at ${location.name}${props._id ? "" : " (optional)"}`}
+                  name={`stock-${location._id}`}
+                  type="number"
+                  value={stockEdits[location._id] ?? (props._id ? stockNow(location) : "")}
+                  setValue={(value) => setStockEdits((edits) => ({ ...edits, [location._id]: value }))}
+                />
+              ))}
+              {isAdmin && !isSingle && !stockRules.separate && (
                 <InputField
                   label="Qty (optional)"
                   name="quantity"
@@ -803,6 +869,12 @@ export default function ProductForm(props) {
                 />
               )}
             </div>
+            {isSingle && <p className="text-sm text-gray-600">This is a single sold out of a pack. Its stock is the pack&apos;s, so change it there.</p>}
+            {isAdmin && !isSingle && stockRules.separate && (
+              <p className="text-sm text-gray-600">
+                To record goods that arrived or moved between locations, use Stock Movement instead: it keeps a record of where they came from.
+              </p>
+            )}
           </Section>
 
           {/* Pack / Child Product */}
@@ -833,6 +905,21 @@ export default function ProductForm(props) {
                     value={childSalePrice}
                     setValue={setChildSalePrice}
                   />
+                  {showHotelPrice && (
+                    <InputField
+                      label="Child Hotel Price (₦)"
+                      type="number"
+                      value={childHotelPrice}
+                      setValue={setChildHotelPrice}
+                      hint={
+                        Number(childHotelPrice) > 0
+                          ? ""
+                          : Number(hotelPrice) > 0
+                            ? `Empty: ${formatCurrency(Number(hotelPrice) / (Number(qtyPerPack) || 1))}, its share of the pack's Hotel price.`
+                            : hotelPriceNote(childHotelPrice)
+                      }
+                    />
+                  )}
                 </>
               )}
             </div>
@@ -853,6 +940,7 @@ export default function ProductForm(props) {
         <label className="flex items-center gap-2 mb-4">
           <input
             type="checkbox"
+            className="h-4 w-4"
             checked={isPromotion}
             onChange={(e) => setIsPromotion(e.target.checked)}
           />
@@ -1047,6 +1135,7 @@ function InputField({
   textarea,
   required,
   error,
+  hint,
 }) {
   return (
     <div className="form-group">
@@ -1073,6 +1162,7 @@ function InputField({
         />
       )}
       {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
+      {hint && <p className="mt-1 text-xs text-gray-600">{hint}</p>}
     </div>
   );
 }

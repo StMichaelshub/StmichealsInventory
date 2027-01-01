@@ -112,7 +112,7 @@ async function sendList(req, res, session) {
 
   const locations = await loadLocations();
   const [live, childBarcodes, notes, categories] = await Promise.all([
-    loadLiveProducts(items),
+    loadLiveProducts(stockTake, items),
     childBarcodesByPack(items),
     loadLocationNotes(stockTake, locations),
     categoryNames(items),
@@ -181,7 +181,7 @@ async function saveCounts(req, res, session) {
     };
 
     const targets = counts.map((entry) => ({ entry, ...find(entry?.itemId) }));
-    const live = await loadLiveProducts(targets.map(({ line }) => line).filter(Boolean), dbSession);
+    const live = await loadLiveProducts(current, targets.map(({ line }) => line).filter(Boolean), dbSession);
     const saved = [];
     const rejected = [];
     const changedParts = new Set();

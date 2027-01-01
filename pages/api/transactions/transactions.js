@@ -1,6 +1,7 @@
 import Transaction from "@/models/Transactions";
 import "@/models/Staff";
 import { mongooseConnect } from "@/lib/mongodb";
+import { stockPlaceOf } from "@/lib/syncPackQty";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
 import {
   normalizeItems,
@@ -220,7 +221,7 @@ async function handlePOST(req, res) {
     }
 
     if (status === "completed" || status === "credit") {
-      await applyInventoryDelta(normalizedItems, "decrement");
+      await applyInventoryDelta(normalizedItems, "decrement", await stockPlaceOf(normalizedLocation));
       transaction.inventoryUpdated = true;
       await transaction.save();
 

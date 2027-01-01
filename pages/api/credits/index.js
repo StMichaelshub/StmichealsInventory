@@ -6,7 +6,7 @@ import { StockMovement } from "@/models/StockMovement";
 import { mongooseConnect } from "@/lib/mongodb";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
 import { postCreditRecoveryEntry, postCreditSaleEntry, postCreditStockReturnEntry } from "@/lib/accounting";
-import { reverseInventoryForRefund } from "@/lib/syncPackQty";
+import { reverseInventoryForRefund, stockPlaceOf } from "@/lib/syncPackQty";
 
 function toMoney(value) {
   const number = Number(value || 0);
@@ -416,13 +416,14 @@ export default async function handler(req, res) {
 
       // Restore stock for items that have productId (real inventory items)
       const stockItems = validReturns.filter((item) => item.productId);
+      const place = await stockPlaceOf(transaction.locationId, transaction.location);
       if (stockItems.length > 0) {
         const mappedItems = stockItems.map((item) => ({
           productId: String(item.productId),
           qty: item.qty,
           revenue: item.qty * item.price,
         }));
-        await reverseInventoryForRefund(mappedItems);
+        await reverseInventoryForRefund(mappedItems, place);
       }
 
       // Record stock movement for audit trail
@@ -432,6 +433,7 @@ export default async function handler(req, res) {
           transRef,
           reason: "Restock",
           status: "Received",
+          toLocationId: place.locationId || null,
           staffId: req.user?._id || null,
           notes: `Credit stock return for ${transaction.creditCustomerName || "credit customer"}. Credit ID: ${transaction._id}. ${notes || ""}`.trim(),
           products: stockItems.map((item) => ({

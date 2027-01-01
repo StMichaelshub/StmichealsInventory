@@ -1,6 +1,8 @@
 import { mongooseConnect, withRetry } from "@/lib/mongodb";
 import Product from "@/models/Product";
 import { Category } from "@/models/Category";
+import Store from "@/models/Store";
+import { isUnitOfPack, loadStockRules, locationIdOf, placesOf, stockChange } from "@/lib/locationStock";
 import { authMiddleware, isAdmin, isStaff } from "@/lib/auth-middleware";
 import { syncVendorAssignmentsForProduct } from "@/lib/vendorProductSync";
 import { removeImagesIfUnused, removedImageUrls } from "@/lib/imageCleanup";
@@ -25,26 +27,48 @@ let lastRoomSyncAt = 0;
 const ROOM_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 
 /**
- * Derive child product quantities from their parent in-place.
- * Child qty = parent.qty × qtyPerPack (always computed, never independent).
+ * Fills in, in-place, what is worked out rather than saved:
+ * - the quantity of a single sold out of a pack: its pack's quantity × units per pack;
+ * - places: each product's stock and price at every location, by location id.
  */
-async function deriveChildQuantities(products) {
-  // Only derive for true unit children (isChildProduct=true AND packType != "pack")
-  const children = products.filter((p) => p.isChildProduct && p.parentProduct && p.packType !== "pack");
-  if (children.length === 0) return;
-
-  const parentIds = [...new Set(children.map((p) => String(p.parentProduct)))];
-  const parents = await Product.find({ _id: { $in: parentIds } })
-    .select("_id quantity qtyPerPack")
-    .lean();
+async function addStockFigures(products) {
+  const rules = await loadStockRules(Store);
+  const children = products.filter(isUnitOfPack);
+  const parents = children.length
+    ? await Product.find({ _id: { $in: [...new Set(children.map((p) => String(p.parentProduct)))] } })
+        .select("_id quantity stockByLocation qtyPerPack")
+        .lean()
+    : [];
   const parentMap = new Map(parents.map((p) => [String(p._id), p]));
 
-  for (const child of children) {
-    const parent = parentMap.get(String(child.parentProduct));
-    if (parent && parent.qtyPerPack > 0) {
-      child.quantity = parent.quantity * parent.qtyPerPack;
+  for (const product of products) {
+    const parent = isUnitOfPack(product) ? parentMap.get(String(product.parentProduct)) : null;
+    if (parent && parent.qtyPerPack > 0) product.quantity = parent.quantity * parent.qtyPerPack;
+    if (product.productType !== ROOM_PRODUCT_TYPE) product.places = placesOf(product, parent, rules);
+  }
+}
+
+/** A price typed in a form: nothing, or zero, means there is none. */
+const optionalPrice = (value) => (Number(value) > 0 ? Math.round(Number(value) * 100) / 100 : null);
+
+/** What the Hotel charges for one unit out of a pack: its own price, else its share of the pack's. */
+function unitHotelPrice(pack) {
+  const own = optionalPrice(pack.childHotelPrice);
+  return own || optionalPrice((Number(pack.hotelPrice) || 0) / (Number(pack.qtyPerPack) || 1));
+}
+
+/** Stock typed in a form, [{ locationId, quantity | from, to }], as one change to the product. */
+function stockChangesOf(entries, rules, amountOf) {
+  const total = {};
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const amount = amountOf(entry);
+    if (!Number.isFinite(amount)) return null;
+    if (!amount) continue;
+    for (const [field, value] of Object.entries(stockChange(rules, locationIdOf(rules, entry.locationId), amount))) {
+      total[field] = (total[field] || 0) + value;
     }
   }
+  return total;
 }
 
 /* =====================
@@ -185,6 +209,8 @@ function applyRoomProductDefaults(payload = {}) {
     nextPayload.packType = "unit";
     nextPayload.qtyPerPack = 1;
     nextPayload.childSalePrice = undefined;
+    nextPayload.hotelPrice = null;
+    nextPayload.childHotelPrice = null;
 
     if (nextPayload.roomStatus === ROOM_STATUS_AVAILABLE) {
       nextPayload.currentBooking = null;
@@ -220,6 +246,12 @@ function sanitizeProductPayload(payload = {}) {
   if (Object.prototype.hasOwnProperty.call(nextPayload, "locations")) {
     nextPayload.locations = sanitizeStringArray(nextPayload.locations);
   }
+  for (const field of ["hotelPrice", "childHotelPrice"]) {
+    if (Object.prototype.hasOwnProperty.call(nextPayload, field)) nextPayload[field] = optionalPrice(nextPayload[field]);
+  }
+  // Where stock is only changes through stock moves, never by what a form sends back
+  delete nextPayload.stockByLocation;
+  delete nextPayload.places;
 
   return nextPayload;
 }
@@ -278,7 +310,9 @@ export default async function handler(req, res) {
             message: "Product not found",
           });
         }
-        return res.json({ success: true, data: product });
+        const found = product.toObject({ flattenMaps: true });
+        await addStockFigures([found]);
+        return res.json({ success: true, data: found });
       }
 
       const filter = {};
@@ -321,10 +355,10 @@ export default async function handler(req, res) {
         filter.isStockManaged = true;
         filter.productType = { $ne: ROOM_PRODUCT_TYPE };
         const products = await Product.find(filter)
-          .select("name quantity minStock maxStock category barcode costPrice salePriceIncTax isStockManaged isChildProduct parentProduct packType qtyPerPack childSalePrice productType roomStatus currentBooking locations")
+          .select("name quantity stockByLocation minStock maxStock category barcode costPrice salePriceIncTax hotelPrice isStockManaged isChildProduct parentProduct packType qtyPerPack childSalePrice productType roomStatus currentBooking locations")
           .sort({ name: 1 })
           .lean();
-        await deriveChildQuantities(products);
+        await addStockFigures(products);
         res.setHeader("Cache-Control", ALWAYS_CHECK);
         return res.json({ success: true, data: products });
       }
@@ -360,7 +394,7 @@ export default async function handler(req, res) {
       res.setHeader('X-Page', pageNum);
       res.setHeader('X-Total-Pages', Math.ceil(total / limit));
 
-      await deriveChildQuantities(products);
+      await addStockFigures(products);
 
       res.setHeader("Cache-Control", ALWAYS_CHECK);
       return res.json({ success: true, data: products, total });
@@ -386,7 +420,18 @@ export default async function handler(req, res) {
         body.productType
       );
       Object.assign(body, applyRoomProductDefaults(body));
-      if (!body.isStockManaged) body.quantity = 0;
+      // The form gives the starting stock of each location
+      const starting = stockChangesOf(body.startingStock, await loadStockRules(Store), (entry) => Math.max(0, Number(entry.quantity) || 0));
+      delete body.startingStock;
+      if (starting?.quantity) {
+        body.quantity = starting.quantity;
+        const parts = Object.entries(starting).filter(([field]) => field.startsWith("stockByLocation."));
+        if (parts.length > 0) body.stockByLocation = Object.fromEntries(parts.map(([field, value]) => [field.split(".")[1], value]));
+      }
+      if (!body.isStockManaged) {
+        body.quantity = 0;
+        delete body.stockByLocation;
+      }
 
       if (body.expiryDate) {
         body.expiryDate = new Date(body.expiryDate);
@@ -419,6 +464,7 @@ export default async function handler(req, res) {
             costPrice: Math.round(childCostPrice * 100) / 100,
             taxRate: body.taxRate || 0,
             salePriceIncTax: Math.round(childSalePrice * 100) / 100,
+            hotelPrice: unitHotelPrice(body),
             margin: body.margin || 0,
             barcode: body.barcode ? `${body.barcode}-U` : "",
             category: body.category || "Top Level",
@@ -512,22 +558,20 @@ export default async function handler(req, res) {
 
       // Stock is never overwritten by an edit form: the form's figure may be minutes
       // old and would undo sales made since. An admin's change arrives as
-      // { stockAdjustment: { from, to } } and is applied as +/- (to - from).
+      // { stockAdjustments: [{ locationId, from, to }] } and is applied as +/- (to - from)
+      // at that location. (A form left open from before sends one, stockAdjustment.)
       delete updateData.quantity;
       delete updateData.reservedQuantity;
       delete updateData.stockAdjustment;
-      let stockDelta = 0;
-      const adjustment = req.body?.stockAdjustment;
-      if (adjustment && typeof adjustment === "object") {
+      delete updateData.stockAdjustments;
+      let stockDelta = {};
+      const adjustments = req.body?.stockAdjustments || (req.body?.stockAdjustment ? [req.body.stockAdjustment] : []);
+      if (Array.isArray(adjustments) && adjustments.length > 0) {
         if (!isAdmin(req)) {
           return res.status(403).json({ success: false, message: "Only an admin can change stock from the product form." });
         }
-        const from = Number(adjustment.from);
-        const to = Number(adjustment.to);
-        if (!Number.isFinite(from) || !Number.isFinite(to) || to < 0) {
-          return res.status(400).json({ success: false, message: "Invalid stock adjustment." });
-        }
-        stockDelta = to - from;
+        stockDelta = stockChangesOf(adjustments, await loadStockRules(Store), ({ from, to }) => (Number(to) >= 0 ? Number(to) - Number(from) : NaN));
+        if (!stockDelta) return res.status(400).json({ success: false, message: "Invalid stock adjustment." });
       }
 
       updateData.productType = await resolveProductTypeFromCategory(
@@ -562,7 +606,10 @@ export default async function handler(req, res) {
           updateData.productType
         );
         Object.assign(updateData, applyRoomProductDefaults(updateData));
-        if (!updateData.isStockManaged) updateData.quantity = 0;
+        if (!updateData.isStockManaged) {
+          updateData.quantity = 0;
+          updateData.stockByLocation = {};
+        }
       }
 
       if (promoStart) updateData.promoStart = new Date(promoStart);
@@ -577,8 +624,8 @@ export default async function handler(req, res) {
         _id,
         {
           $set: updateData,
-          ...(stockDelta && !Object.prototype.hasOwnProperty.call(updateData, "quantity")
-            ? { $inc: { quantity: stockDelta } }
+          ...(Object.keys(stockDelta).length > 0 && !Object.prototype.hasOwnProperty.call(updateData, "quantity")
+            ? { $inc: stockDelta }
             : {}),
         },
         { new: true }
@@ -606,7 +653,7 @@ export default async function handler(req, res) {
           isArchived: { $ne: true },
         });
         const childCostPrice = (Number(updated.costPrice) || 0) / (Number(updated.qtyPerPack) || 1);
-        const childSalePrice = Number(updateData.childSalePrice) || (Number(updated.salePriceIncTax) || 0) / (Number(updated.qtyPerPack) || 1);
+        const childSalePrice = Number(updated.childSalePrice) || (Number(updated.salePriceIncTax) || 0) / (Number(updated.qtyPerPack) || 1);
         if (existingChild) {
           const childQty = (Number(updated.quantity) || 0) * (Number(updated.qtyPerPack) || 1);
           await Product.findByIdAndUpdate(existingChild._id, {
@@ -615,6 +662,7 @@ export default async function handler(req, res) {
             costPrice: Math.round(childCostPrice * 100) / 100,
             taxRate: updated.taxRate || 0,
             salePriceIncTax: Math.round(childSalePrice * 100) / 100,
+            hotelPrice: unitHotelPrice(updated),
             category: updated.category,
             images: updated.images || [],
             vendors: updated.vendors || [],
@@ -632,6 +680,7 @@ export default async function handler(req, res) {
               costPrice: Math.round(childCostPrice * 100) / 100,
               taxRate: updated.taxRate || 0,
               salePriceIncTax: Math.round(childSalePrice * 100) / 100,
+              hotelPrice: unitHotelPrice(updated),
               margin: updated.margin || 0,
               barcode: updated.barcode ? `${updated.barcode}-U` : "",
               category: updated.category || "Top Level",

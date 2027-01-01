@@ -7,8 +7,9 @@ import mongoose from "mongoose";
 import { mongooseConnect } from "@/lib/mongodb";
 import { requireStaffAuth } from "@/lib/auth-middleware";
 import { pickScopeLocation } from "@/lib/locationScope";
-import Product from "@/models/Product";
 import Store from "@/models/Store";
+import { listProductsAt } from "@/lib/locationProducts";
+import { stockRulesOf } from "@/lib/locationStock";
 
 export default async function handler(req, res) {
   const authError = requireStaffAuth(req, res);
@@ -23,12 +24,8 @@ export default async function handler(req, res) {
     const store = await Store.findOne({ "locations.0": { $exists: true } }).select("locations._id locations.name locations.publicSite").lean();
     const location = pickScopeLocation(store?.locations, req.body?.scope);
     if (!location) return res.status(400).json({ success: false, message: "That location isn't in Setup." });
-    // Units sold from a pack go wherever the pack goes
-    const result = await Product.updateMany(
-      { $or: [{ _id: { $in: ids } }, { parentProduct: { $in: ids }, isChildProduct: true }] },
-      { $addToSet: { locations: location.name } }
-    );
-    return res.status(200).json({ success: true, changed: result.modifiedCount, location: location.name });
+    const changed = await listProductsAt(ids, stockRulesOf(store), String(location._id));
+    return res.status(200).json({ success: true, changed, location: location.name });
   } catch (error) {
     console.error("Assign location error:", error);
     return res.status(500).json({ success: false, message: "The products could not be moved. Please try again." });

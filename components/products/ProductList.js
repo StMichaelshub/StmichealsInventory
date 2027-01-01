@@ -15,6 +15,7 @@ import { useIndexedDBCache, clearCache } from "@/lib/useIndexedDBCache";
 import { getCachedCategories } from "@/lib/categoriesCache";
 import { calculateMarginPercent } from "@/lib/pricing";
 import { apiClient } from "@/lib/api-client";
+import { fetchAllProducts } from "@/lib/fetchAllProducts";
 import { showAlertDialog, showConfirmDialog } from "@/lib/dialogs";
 import { getCachedSetup } from "@/lib/setupCache";
 import { LOCATION_SCOPES, hasNoLocation, isProductAt, pickScopeLocation } from "@/lib/locationScope";
@@ -24,7 +25,6 @@ const SCOPE_TEXT = {
   warehouse: { title: "Products", subtitle: "Everything sold from the Warehouse." },
   hotel: { title: "Hotel Products", subtitle: "Rooms, food, drinks and everything else sold at the Hotel." },
 };
-const PAGE_SIZE = 200;
 const NO_LOCATION = "unassigned";
 
 const entriesPerPageDefault = 20;
@@ -56,19 +56,6 @@ function getPaginationPages(currentPage, totalPages) {
   }
 
   return pages;
-}
-
-/** Every product. The server hands out at most 200 at a time. */
-async function fetchAllProducts() {
-  const products = [];
-  for (let page = 1; ; page += 1) {
-    const { data } = await axios.get("/api/products", { params: { limit: PAGE_SIZE, page } });
-    const rows = Array.isArray(data?.data) ? data.data : [];
-    products.push(...rows);
-    if (rows.length < PAGE_SIZE || products.length >= Number(data?.total || 0)) break;
-  }
-  // A product added while the pages were loading can appear on two of them
-  return [...new Map(products.map((product) => [product._id, product])).values()];
 }
 
 // Debounce utility
@@ -116,6 +103,10 @@ export default function ProductList({ scope = "warehouse" }) {
   // Search, filters and page are remembered for each list on its own
   const keep = (name) => `products:${scope}:${name}`;
   const [scopeLocation, setScopeLocation] = useState({ name: scopeName });
+  const isHotelList = scope === "hotel";
+  const columnCount = isHotelList ? 18 : 17;
+  /** This location's stock. Until each has its own, it is the stock of the whole business. */
+  const stockHere = (product) => (product.productType === "room" ? null : Number(product.places?.[scopeLocation._id]?.stock ?? product.quantity) || 0);
   const [isAssigning, setIsAssigning] = useState(false);
 
   // ========== SMART CACHING STRATEGY ==========
@@ -668,7 +659,7 @@ export default function ProductList({ scope = "warehouse" }) {
               ? product.locations.join(", ")
               : "Unassigned",
             categoryLabel: categoryMap[product.category] || product.category || "Uncategorized",
-            salePriceIncTax: Number(product.salePriceIncTax || 0),
+            salePriceIncTax: Number((isHotelList && product.hotelPrice) || product.salePriceIncTax || 0),
           })),
         }),
       });
@@ -882,8 +873,10 @@ export default function ProductList({ scope = "warehouse" }) {
                 <th>Cost</th>
                 <th>Tax %</th>
                 <th>Sale</th>
+                {isHotelList && <th>Hotel Price</th>}
                 <th className="hidden sm:table-cell">Margin</th>
                 <th className="hidden lg:table-cell">Barcode</th>
+                <th>Stock</th>
                 <th>Min Stock</th>
                 <th className="hidden lg:table-cell">Properties</th>
                 <th>Category</th>
@@ -896,13 +889,13 @@ export default function ProductList({ scope = "warehouse" }) {
             <tbody className="bg-white divide-y divide-gray-100">
               {productsLoading ? (
                 <tr>
-                  <td colSpan={16} className="p-8 text-center">
+                  <td colSpan={columnCount} className="p-8 text-center">
                     <Loader size="sm" text="Loading product list..." />
                   </td>
                 </tr>
               ) : visibleProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={16} className="p-6 text-center text-gray-500 italic">
+                  <td colSpan={columnCount} className="p-6 text-center text-gray-500 italic">
                     No products found.
                   </td>
                 </tr>
@@ -1074,6 +1067,28 @@ export default function ProductList({ scope = "warehouse" }) {
                         )}
                       </td>
 
+                      {isHotelList && (
+                        <td className="p-2 text-gray-900 font-semibold text-xs md:text-sm">
+                          {editIndex === realIndex && p.productType !== "room" ? (
+                            <input
+                              name="hotelPrice"
+                              aria-label="Hotel price"
+                              placeholder="Same"
+                              value={editableProduct.hotelPrice || ""}
+                              onChange={handleChange}
+                              onClick={(e) => e.stopPropagation()}
+                              onWheel={(e) => e.currentTarget.blur()}
+                              type="number"
+                              className="w-16 md:w-20 border p-1 rounded text-xs"
+                            />
+                          ) : p.hotelPrice > 0 && p.productType !== "room" ? (
+                            formatCurrency(p.hotelPrice)
+                          ) : (
+                            <span className="font-normal text-gray-500">{p.productType === "room" ? "—" : "Same"}</span>
+                          )}
+                        </td>
+                      )}
+
                       <td className="p-2 hidden sm:table-cell text-xs">
                         {editIndex === realIndex ? (
                           <input
@@ -1101,6 +1116,10 @@ export default function ProductList({ scope = "warehouse" }) {
                         ) : (
                           p.barcode
                         )}
+                      </td>
+
+                      <td className={`p-2 text-xs md:text-sm font-semibold ${stockHere(p) < 0 ? "text-red-700" : "text-gray-900"}`}>
+                        {stockHere(p) === null ? "—" : stockHere(p).toLocaleString("en-NG", { maximumFractionDigits: 2 })}
                       </td>
 
                       <td className="p-2 text-xs md:text-sm">

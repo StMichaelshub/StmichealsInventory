@@ -48,6 +48,13 @@ const StoreSchema = new mongoose.Schema(
     // 🔥 UPGRADED LOCATIONS
     locations: [LocationSchema],
 
+    // Set when an admin gives each location its own stock (lib/locationStock.js)
+    separateStock: {
+      since: { type: Date },
+      mainLocationId: { type: mongoose.Schema.Types.ObjectId },
+      by: { type: String },
+    },
+
     // 📋 Receipt Settings
     companyDisplayName: { type: String, default: "St Michael's Hub" },
     taxNumber: { type: String, default: "" },

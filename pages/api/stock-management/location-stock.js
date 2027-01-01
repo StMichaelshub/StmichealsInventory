@@ -2,7 +2,10 @@ import { mongooseConnect, withRetry } from "@/lib/mongodb";
 import Product from "@/models/Product";
 import StockMovement from "@/models/StockMovement";
 import Transaction from "@/models/Transactions";
+import Store from "@/models/Store";
 import { buildLocationCache } from "@/lib/serverLocationHelper";
+import { isProductAt } from "@/lib/locationScope";
+import { loadStockRules, placesOf } from "@/lib/locationStock";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
 
 function normalizeLocationValue(value) {
@@ -98,11 +101,29 @@ export default async function handler(req, res) {
       isStockManaged: true,
       productType: { $ne: "room" },
     })
-      .select("name quantity minStock maxStock category barcode costPrice salePriceIncTax isStockManaged isChildProduct parentProduct packType qtyPerPack childSalePrice productType roomStatus currentBooking locations")
+      .select("name quantity stockByLocation hotelPrice minStock maxStock category barcode costPrice salePriceIncTax isStockManaged isChildProduct parentProduct packType qtyPerPack childSalePrice productType roomStatus currentBooking locations")
       .sort({ name: 1 })
       .lean();
 
     const productMap = new Map(products.map((product) => [getProductId(product), product]));
+    const rules = await loadStockRules(Store);
+
+    // Each location has its own stock: it is on the product, and nothing has to be worked out.
+    // A location that sells the product is listed even at 0, so it shows as out of stock there.
+    if (rules.separate) {
+      const data = products.map(({ stockByLocation, ...product }) => {
+        const parent = isDerivedChild(product) ? productMap.get(String(product.parentProduct)) : null;
+        const places = placesOf({ ...product, stockByLocation }, parent, rules);
+        return {
+          ...product,
+          locationStocks: rules.locations
+            .map((location) => ({ locationId: location._id, locationName: location.name, quantity: places[location._id].stock, listed: isProductAt(product, location) }))
+            .filter((entry) => entry.listed || Math.abs(entry.quantity) > 0.0001),
+        };
+      });
+      res.setHeader("Cache-Control", "private, no-cache");
+      return res.status(200).json({ success: true, separate: true, data });
+    }
 
     const [locationCache, movements, transactions] = await withRetry(async () => Promise.all([
       buildLocationCache(),

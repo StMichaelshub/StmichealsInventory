@@ -2,7 +2,9 @@ import { mongooseConnect } from "@/lib/mongodb";
 import mongoose from "mongoose";
 import Product from "@/models/Product";
 import StockMovement from "@/models/StockMovement";
-import { deriveChildQty } from "@/lib/syncPackQty";
+import { deriveChildQty, stockPlaceOf } from "@/lib/syncPackQty";
+import { locationIdOf, stockChange, transferChange } from "@/lib/locationStock";
+import { listProductsAt } from "@/lib/locationProducts";
 import { isValidObjectId } from "mongoose";
 import { authMiddleware, isStaff } from "@/lib/auth-middleware";
 import { sanitizeMultilineText, sanitizePlainText } from "@/lib/textSanitizers";
@@ -19,7 +21,7 @@ export default async function handler(req, res) {
     return res.status(405).json({ message: "Method not allowed" });
   }
 
-  const { fromLocationId, toLocationId, staffId, reason, products, notes, vendorName } = req.body;
+  const { fromLocationId, toLocationId, staffId, reason, products, notes, vendorName, listAtDestination } = req.body;
   const clientRequestId =
     typeof req.body?.clientRequestId === "string" && req.body.clientRequestId.trim()
       ? req.body.clientRequestId.trim().slice(0, 100)
@@ -74,6 +76,10 @@ export default async function handler(req, res) {
     return res.status(400).json({
       message: `Invalid toLocationId format: "${toLocationId}". Must be a valid location ID or "vendor" for returns.`,
     });
+  }
+
+  if (reason === "Transfer" && !isFromLocationVendor && fromLocationId === toLocationId) {
+    return res.status(400).json({ message: "Choose two different locations to transfer between." });
   }
 
   if (!Array.isArray(products) || products.length === 0) {
@@ -170,6 +176,23 @@ export default async function handler(req, res) {
     ========================= */
     const transRef = Date.now().toString();
     const now = new Date();
+    const { rules } = await stockPlaceOf();
+    const from = locationIdOf(rules, isFromLocationVendor ? null : fromLocationId);
+    const to = locationIdOf(rules, isToLocationVendor ? null : toLocationId);
+
+    // With separate stock the wrong reason would leave one location's stock as it was
+    if (rules.separate) {
+      const nameOf = (id) => rules.locations.find((location) => location._id === id)?.name || "that location";
+      const betweenOurs = !isFromLocationVendor && !isToLocationVendor && from !== to;
+      if (betweenOurs && ["Restock", "Return"].includes(reason)) {
+        return res.status(400).json({
+          message: `Goods going from ${nameOf(from)} to ${nameOf(to)} are a Transfer. Restock is for goods from a vendor, and Return for goods sent back to one.`,
+        });
+      }
+      if (reason === "Transfer" && (isFromLocationVendor || isToLocationVendor)) {
+        return res.status(400).json({ message: "A Transfer is between two of your own locations. Goods from a vendor are a Restock." });
+      }
+    }
     const session = await mongoose.startSession();
     let movement = null;
 
@@ -202,18 +225,15 @@ export default async function handler(req, res) {
         // 2. Build qty updates for stock-managed products
         const stockManagedProducts = productsToCreate.filter(({ isStockManaged }) => isStockManaged);
         const bulkOps = stockManagedProducts.map(({ productId, quantity }) => {
-          let qtyChange = 0;
-          if (reason === "Restock") qtyChange = quantity;
-          else if (reason === "Return") qtyChange = -quantity;
-          else if (reason === "Adjustment" || reason === "Operational Loss") qtyChange = -quantity;
-          // Transfer = 0 (no global change)
-
-          return {
-            updateOne: {
-              filter: { _id: productId },
-              update: { $inc: { quantity: qtyChange } },
-            },
-          };
+          // A transfer moves stock between two locations; the business has as much as before
+          const change = {
+            Restock: () => stockChange(rules, to, quantity),
+            Transfer: () => transferChange(rules, from, to, quantity) || { quantity: 0 },
+            Return: () => stockChange(rules, from, -quantity),
+            Adjustment: () => stockChange(rules, from, -quantity),
+            "Operational Loss": () => stockChange(rules, from, -quantity),
+          }[reason];
+          return { updateOne: { filter: { _id: productId }, update: { $inc: change ? change() : { quantity: 0 } } } };
         });
 
         if (bulkOps.length > 0) {
@@ -221,7 +241,7 @@ export default async function handler(req, res) {
 
           // 3. Verify ALL products were actually updated
           const expectedUpdates = bulkOps.length;
-          const actualUpdates = (bulkResult.modifiedCount || 0) + (bulkResult.matchedCount || 0);
+          const actualUpdates = bulkResult.matchedCount || 0;
           if (actualUpdates < expectedUpdates) {
             const failedCount = expectedUpdates - actualUpdates;
             throw new Error(
@@ -232,6 +252,11 @@ export default async function handler(req, res) {
       });
     } finally {
       await session.endSession();
+    }
+
+    // Goods that came to a location for the first time go on its product list, so its till can sell them
+    if (listAtDestination && ["Restock", "Transfer"].includes(reason) && !isToLocationVendor) {
+      await listProductsAt(productsToCreate.map((p) => p.productId), rules, to);
     }
 
     // 4. Post-transaction: derive child quantities (safe to do outside transaction)

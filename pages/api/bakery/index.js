@@ -16,6 +16,8 @@ import { mongooseConnect } from "@/lib/mongodb";
 import { authMiddleware, isAdmin } from "@/lib/auth-middleware";
 import { BakeryBatch, BakeryLoss, BakeryProduction } from "@/models/Bakery";
 import Product from "@/models/Product";
+import Store from "@/models/Store";
+import { loadStockRules, stockAt } from "@/lib/locationStock";
 import Transaction from "@/models/Transactions";
 import {
   BAKERY_SALES_CHANNEL,
@@ -169,7 +171,7 @@ export default async function handler(req, res) {
             },
           },
         ]),
-        Product.find({ _id: { $in: objectIds } }).select("_id name quantity costPrice").lean(),
+        Product.find({ _id: { $in: objectIds } }).select("_id name quantity stockByLocation costPrice").lean(),
       ]);
 
       unitSales.forEach((sale) => {
@@ -178,10 +180,11 @@ export default async function handler(req, res) {
         if (sale._id.here) row.soldHere += Number(sale.qty || 0);
         else row.soldElsewhere += Number(sale.qty || 0);
       });
+      const rules = await loadStockRules(Store);
       products.forEach((product) => {
         const row = rows.get(String(product._id));
         if (!row) return;
-        row.inStock = Number(product.quantity || 0);
+        row.inStock = stockAt(product, rules, location._id);
         if (!row.name) row.name = product.name;
         if (!row.unitCost) row.unitCost = toMoney(product.costPrice);
       });

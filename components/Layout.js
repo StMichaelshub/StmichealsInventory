@@ -35,6 +35,7 @@ const ROUTE_PERMISSIONS = {
   "/manage/campaigns": "manage.campaigns",
   "/manage": "manage",
   "/stock/management": "stock.management",
+  "/stock/by-location": "stock.management",
   "/stock/movement": "stock.movement",
   "/stock/stock-history-levels": "stock.management",
   "/stock/stock-take-report": "stock.stock-take-report",

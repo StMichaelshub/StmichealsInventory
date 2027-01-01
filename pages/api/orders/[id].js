@@ -6,6 +6,7 @@ import Transaction from "@/models/Transactions";
 import mongoose from "mongoose";
 import { authMiddleware, isAdmin, isStaff } from "@/lib/auth-middleware";
 import { applyInventoryDelta, normalizeItems } from "@/lib/transaction-utils";
+import { stockPlaceOf } from "@/lib/syncPackQty";
 import {
   sendOrderCancelledEmail,
   sendOrderDeliveredEmail,
@@ -190,6 +191,8 @@ export default async function handler(req, res) {
     const nextLocationName = hasLocationNameUpdate
       ? String(locationName || "").trim()
       : order.locationName || "";
+    // Whose stock the order comes out of
+    const nextLocationId = hasLocationIdUpdate ? locationId : order.locationId;
     const externalId = `order:${order._id.toString()}`;
     let linkedTransaction = null;
     let transactionCreated = false;
@@ -230,6 +233,7 @@ export default async function handler(req, res) {
           staff: actorStaffId,
           staffName: actorStaffName,
           location: nextLocationName || order.locationName || "online",
+          locationId: nextLocationId || null,
           device: "Web",
           discount: 0,
           discountReason: null,
@@ -249,6 +253,7 @@ export default async function handler(req, res) {
 
       linkedTransaction.staffName = actorStaffName;
       linkedTransaction.location = nextLocationName || order.locationName || "online";
+      if (nextLocationId) linkedTransaction.locationId = nextLocationId;
       linkedTransaction.salesChannel = sourceMetadata.salesChannel;
       linkedTransaction.sourceOrderId = sourceMetadata.sourceOrderId;
       linkedTransaction.sourceOrderType = sourceMetadata.sourceOrderType;
@@ -268,7 +273,7 @@ export default async function handler(req, res) {
 
       if (claimedForInventory) {
         try {
-          await applyInventoryDelta(items, "decrement");
+          await applyInventoryDelta(items, "decrement", await stockPlaceOf(nextLocationId, nextLocationName));
           await clearReservedInventory(items);
         } catch (stockError) {
           await Order.updateOne(

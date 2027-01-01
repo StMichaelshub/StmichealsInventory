@@ -11,6 +11,8 @@ import mongoose from "mongoose";
 import { mongooseConnect } from "@/lib/mongodb";
 import { authMiddleware } from "@/lib/auth-middleware";
 import Product from "@/models/Product";
+import Store from "@/models/Store";
+import { loadStockRules, stockAt } from "@/lib/locationStock";
 import { Category } from "@/models/Category";
 import { BakeryProduction } from "@/models/Bakery";
 import { addDaysToDateKey, getTodayDateKey } from "@/lib/dateFilter";
@@ -46,7 +48,7 @@ export default async function handler(req, res) {
 
     const [products, categories, recentIds] = await Promise.all([
       Product.find({ isArchived: { $ne: true }, productType: { $ne: "room" }, category: { $in: bakeryCategories.values } })
-        .select("_id name barcode costPrice quantity category locations")
+        .select("_id name barcode costPrice quantity stockByLocation category locations")
         .sort({ name: 1 })
         .limit(MAX_PRODUCTS)
         .lean(),
@@ -60,6 +62,7 @@ export default async function handler(req, res) {
         : [],
     ]);
 
+    const rules = await loadStockRules(Store);
     const categoryNames = new Map(categories.map((category) => [String(category._id), String(category.name || "").trim()]));
     const tillCategories = new Set(location?.categoryIds || []);
 
@@ -71,7 +74,7 @@ export default async function handler(req, res) {
         name: product.name,
         barcode: product.barcode || "",
         costPrice: toMoney(product.costPrice),
-        quantity: Number(product.quantity || 0),
+        quantity: stockAt(product, rules, location?._id),
         category: categoryNames.get(categoryId) || categoryId.trim(),
         onTill: Boolean(location) && isProductAtLocation(product, location) && categoryOnTill,
       };

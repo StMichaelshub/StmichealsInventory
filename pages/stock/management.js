@@ -48,8 +48,9 @@ function getProductLocationEntries(product) {
     .map((entry) => ({
       locationName: String(entry?.locationName || "").trim(),
       quantity: Number(entry?.quantity || 0),
+      listed: Boolean(entry?.listed),
     }))
-    .filter((entry) => entry.locationName && Math.abs(entry.quantity) > 0.0001);
+    .filter((entry) => entry.locationName && (entry.listed || Math.abs(entry.quantity) > 0.0001));
 }
 
 function getProductLocationTokens(product) {
@@ -346,7 +347,9 @@ export default function StockManagement() {
       const selectedTokens = selectedLocationOption?.tokens || [normalizedLocationFilter];
       const locationQuantity = getProductLocationQuantity(item, selectedTokens);
 
-      if (Math.abs(locationQuantity) <= 0.0001) {
+      // A product sold here with none left shows as out of stock
+      const isListedHere = productLocations.some((token) => selectedTokens.includes(token));
+      if (Math.abs(locationQuantity) <= 0.0001 && !isListedHere) {
         return [];
       }
 

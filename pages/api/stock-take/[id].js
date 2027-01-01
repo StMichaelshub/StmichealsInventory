@@ -157,7 +157,7 @@ const ACTIONS = {
       .filter((update) => update.line);
     const open = isOpenCount(stockTake);
     // Counted now, so compared with what the system holds now. A finished count keeps its own figures.
-    const live = open ? await loadLiveProducts(updates.map((update) => update.line), session) : new Map();
+    const live = open ? await loadLiveProducts(stockTake, updates.map((update) => update.line), session) : new Map();
 
     const kept = [];
     for (const { line, countedQty, seen, reason, notes } of updates) {
@@ -253,7 +253,7 @@ const ACTIONS = {
       if (stockTake.items.length === 0) throw new StockTakeError(`There are no products kept at ${stockTake.locationName} to zero`);
     }
     if (isOpenCount(stockTake)) {
-      const live = await loadLiveProducts(stockTake.items, session);
+      const live = await loadLiveProducts(stockTake, stockTake.items, session);
       stockTake.items.forEach((item) => setLiveFigures(item, live.get(String(item.productId))));
     }
     stockTake.items.forEach((item) => markItemZeroed(item, by));
